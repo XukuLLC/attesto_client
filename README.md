@@ -77,6 +77,17 @@ policy. `AttestoClient.DPoP` generates the RFC 9449 proofs for its own token
 and credential requests; [`req_dpop`](https://hex.pm/packages/req_dpop) remains
 the tool for DPoP-binding arbitrary outgoing requests.
 
+## Post-quantum deployment
+
+This package inherits registered signing support and algorithm policy from
+`attesto`. Keep FAPI and HAIP profile allowlists unchanged; enable RFC 9964
+ML-DSA only for peer relationships that explicitly support it. Prefer a patched
+OTP 29 runtime with RFC 10024 hybrid TLS, and use RSA-3072 with PS256 as a
+current FAPI-compatible migration step. Wallet response encryption remains on
+its standardized ECDH-ES/P-256 path; this package does not introduce a private
+ML-KEM JWE encoding. See the core
+[post-quantum deployment guide](https://github.com/XukuLLC/attesto/blob/main/guides/post_quantum.md).
+
 ## What it provides
 
 - `AttestoClient.ClientAssertion` — `private_key_jwt` client authentication
