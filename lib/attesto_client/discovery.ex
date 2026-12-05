@@ -520,10 +520,39 @@ defmodule AttestoClient.Discovery do
   defp valid_resource_members?(metadata, opts) do
     Enum.all?(@resource_string_lists, &optional_string_list?(Map.get(metadata, &1))) and
       Enum.all?(@resource_booleans, &optional_boolean?(Map.get(metadata, &1))) and
+      valid_explicit_dpop_members?(metadata) and
       optional_string?(Map.get(metadata, "resource_name")) and
       valid_issuers?(Map.get(metadata, "authorization_servers"), opts) and
       optional_https?(Map.get(metadata, "jwks_uri"), opts)
   end
+
+  # DPoP policy members affect proof and token-binding decisions. Distinguish
+  # omission from an explicit JSON null so malformed policy cannot be treated
+  # as if the authorization or resource server advertised no constraint.
+  defp valid_explicit_dpop_members?(metadata) do
+    valid_explicit_member?(
+      metadata,
+      "dpop_signing_alg_values_supported",
+      &non_empty_string_list?/1
+    ) and
+      valid_explicit_member?(
+        metadata,
+        "dpop_bound_access_tokens_required",
+        &is_boolean/1
+      )
+  end
+
+  defp valid_explicit_member?(metadata, field, validator) do
+    case Map.fetch(metadata, field) do
+      :error -> true
+      {:ok, value} -> validator.(value)
+    end
+  end
+
+  defp non_empty_string_list?(values) when is_list(values) and values != [],
+    do: Enum.all?(values, &(is_binary(&1) and &1 != ""))
+
+  defp non_empty_string_list?(_value), do: false
 
   defp optional_string_list?(nil), do: true
   defp optional_string_list?(list) when is_list(list), do: Enum.all?(list, &is_binary/1)

@@ -39,9 +39,9 @@ OTP 26 has received no security patches since OTP 29.0 shipped.
 ## Post-quantum deployment posture
 
 For new deployments, prefer a fully patched OTP 29 runtime linked to OpenSSL
-3.5 or later and RFC 10024 hybrid TLS. Signature support is inherited from
-`attesto`; RFC 9964 ML-DSA is opt-in and is not part of the FAPI or HAIP
-allowlists. Wallet encryption remains on its standardized classical algorithms,
+3.5 or later and RFC 10024 hybrid TLS. RFC 9964 ML-DSA DPoP proofs are opt-in;
+generic signed-response verification and the FAPI and HAIP allowlists remain
+classical. Wallet encryption remains on its standardized classical algorithms,
 and this package does not define a private ML-KEM JWE format. Use the
 [`attesto` runtime audit and rollout guide](https://github.com/XukuLLC/attesto/blob/main/guides/post_quantum.md)
 to inventory the effective stack.

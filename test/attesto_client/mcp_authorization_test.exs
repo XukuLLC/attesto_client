@@ -137,6 +137,82 @@ defmodule AttestoClient.MCPAuthorizationTest do
       assert discovered.scopes == ["files:write", "offline_access"]
     end
 
+    test "uses a DPoP challenge pointer and scope" do
+      challenge =
+        ~s(DPoP resource_metadata="https://mcp.example.com/custom/prm", scope="files:write")
+
+      plug = fn conn ->
+        case conn.request_path do
+          "/custom/prm" ->
+            json(
+              conn,
+              200,
+              resource_metadata(%{
+                "dpop_bound_access_tokens_required" => true,
+                "dpop_signing_alg_values_supported" => ["ES256"]
+              })
+            )
+
+          "/.well-known/oauth-authorization-server/tenant" ->
+            json(conn, 200, authorization_server())
+        end
+      end
+
+      assert {:ok, discovered} =
+               MCPAuthorization.discover(@resource,
+                 www_authenticate: challenge,
+                 req_options: [plug: plug]
+               )
+
+      assert discovered.scopes == ["files:write"]
+      assert discovered.resource_metadata["dpop_bound_access_tokens_required"] == true
+    end
+
+    test "accepts an already-parsed DPoP challenge pointer and scope" do
+      challenges =
+        AttestoClient.WWWAuthenticate.parse(
+          ~s(DPoP resource_metadata="https://mcp.example.com/custom/prm", scope="files:write")
+        )
+
+      plug = fn conn ->
+        case conn.request_path do
+          "/custom/prm" ->
+            json(conn, 200, resource_metadata())
+
+          "/.well-known/oauth-authorization-server/tenant" ->
+            json(conn, 200, authorization_server())
+        end
+      end
+
+      assert {:ok, discovered} =
+               MCPAuthorization.discover(@resource,
+                 www_authenticate: challenges,
+                 req_options: [plug: plug]
+               )
+
+      assert discovered.scopes == ["files:write"]
+    end
+
+    test "rejects a parsed challenge whose scope is not a string" do
+      challenge = %{scheme: "dpop", params: %{"scope" => 123}, token68: nil}
+
+      plug = fn conn ->
+        case conn.request_path do
+          "/.well-known/oauth-protected-resource/service/mcp" ->
+            json(conn, 200, resource_metadata())
+
+          "/.well-known/oauth-authorization-server/tenant" ->
+            json(conn, 200, authorization_server())
+        end
+      end
+
+      assert {:error, :invalid_scopes} =
+               MCPAuthorization.discover(@resource,
+                 www_authenticate: [challenge],
+                 req_options: [plug: plug]
+               )
+    end
+
     test "falls back from path-specific resource metadata to the root, then tries every issuer candidate" do
       parent = self()
 
@@ -700,16 +776,233 @@ defmodule AttestoClient.MCPAuthorizationTest do
   end
 
   describe "authorization and refresh" do
-    test "rejects DPoP options before authorization state or HTTP" do
+    test "validates a DPoP key before authorization state or HTTP" do
       plug = fn _conn -> flunk("request must not run") end
 
-      assert {:error, :unsupported_token_type} =
-               MCPAuthorization.start(context(), registration(), :return,
+      ctx = context(%{"dpop_signing_alg_values_supported" => ["ES256"]})
+
+      assert {:error, :invalid_dpop_key} =
+               MCPAuthorization.start(ctx, registration(), :return,
                  redirect_uri: @redirect,
                  browser_binding: "browser",
                  dpop: :not_allowed,
                  req_options: [plug: plug]
                )
+    end
+
+    test "fails closed on malformed DPoP algorithm metadata" do
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      plug = fn _conn -> flunk("request must not run") end
+
+      for invalid <- [nil, "ES256", 123, false, %{"alg" => "ES256"}, [], [123], [""]] do
+        for ctx <- [
+              context(%{"dpop_signing_alg_values_supported" => invalid}),
+              context(%{}, %{
+                resource_metadata:
+                  resource_metadata(%{"dpop_signing_alg_values_supported" => invalid})
+              })
+            ] do
+          assert {:error, :invalid_metadata} =
+                   MCPAuthorization.start(ctx, registration(), :return,
+                     redirect_uri: @redirect,
+                     browser_binding: "browser",
+                     dpop: key,
+                     req_options: [plug: plug]
+                   )
+        end
+      end
+    end
+
+    test "rejects a DPoP key when authorization-server and resource algorithms do not overlap" do
+      plug = fn _conn -> flunk("request must not run") end
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["ES256"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+          }
+        )
+
+      assert {:error, :unsupported_alg} =
+               MCPAuthorization.start(ctx, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser",
+                 dpop: key,
+                 req_options: [plug: plug]
+               )
+    end
+
+    test "allows one key to use different compatible algorithms at the authorization and resource servers" do
+      key = JOSE.JWK.generate_key({:rsa, 2048})
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["RS256"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+          }
+        )
+
+      assert {:ok, started} =
+               MCPAuthorization.start(ctx, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser",
+                 dpop: key
+               )
+
+      assert is_binary(started.url)
+    end
+
+    test "requires a DPoP key when protected-resource metadata requires bound tokens" do
+      required =
+        context(%{}, %{
+          resource_metadata: resource_metadata(%{"dpop_bound_access_tokens_required" => true})
+        })
+
+      assert {:error, :missing_dpop_key} =
+               MCPAuthorization.start(required, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser"
+               )
+    end
+
+    test "obtains a DPoP-bound token when the resource requires it" do
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["ES256"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{
+                "dpop_bound_access_tokens_required" => true,
+                "dpop_signing_alg_values_supported" => ["ES256"]
+              })
+          }
+        )
+
+      assert {:ok, started} =
+               MCPAuthorization.start(ctx, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser",
+                 dpop: key
+               )
+
+      query = started.url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+      assert is_binary(query["dpop_jkt"])
+
+      plug = fn conn ->
+        assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+
+        assert {:ok, %{jkt: proof_jkt}} =
+                 Attesto.DPoP.verify_proof(proof,
+                   http_method: "POST",
+                   http_uri: @issuer <> "/token"
+                 )
+
+        assert proof_jkt == query["dpop_jkt"]
+        json(conn, 200, %{"access_token" => "access", "token_type" => "DPoP"})
+      end
+
+      assert {:ok, %{tokens: %TokenSet{token_type: "DPoP", dpop_jkt: jkt}}} =
+               MCPAuthorization.callback(
+                 ctx,
+                 registration(),
+                 :return,
+                 %{"state" => started.state, "code" => "code"},
+                 transaction: started.transaction,
+                 browser_binding: "browser",
+                 dpop: key,
+                 req_options: [plug: plug]
+               )
+
+      assert jkt == query["dpop_jkt"]
+    end
+
+    if not Attesto.MLDSA.supported?("ML-DSA-44") do
+      @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+    end
+
+    @tag :post_quantum
+    test "threads ML-DSA opt-in through PAR and authorization-code token exchange" do
+      case Attesto.MLDSA.generate_key("ML-DSA-44") do
+        {:ok, key} ->
+          ctx =
+            context(
+              %{
+                "dpop_signing_alg_values_supported" => ["ML-DSA-44"],
+                "pushed_authorization_request_endpoint" => @issuer <> "/par"
+              },
+              %{
+                resource_metadata:
+                  resource_metadata(%{
+                    "dpop_bound_access_tokens_required" => true,
+                    "dpop_signing_alg_values_supported" => ["ML-DSA-44"]
+                  })
+              }
+            )
+
+          plug = fn conn ->
+            assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+
+            assert {:ok, _verified} =
+                     Attesto.DPoP.verify_proof(proof,
+                       http_method: "POST",
+                       http_uri: "https://auth.example.com" <> conn.request_path,
+                       post_quantum: true
+                     )
+
+            case conn.request_path do
+              "/tenant/par" ->
+                json(conn, 201, %{"request_uri" => "urn:example:par", "expires_in" => 90})
+
+              "/tenant/token" ->
+                json(conn, 200, %{"access_token" => "access", "token_type" => "DPoP"})
+            end
+          end
+
+          assert {:ok, started} =
+                   MCPAuthorization.start(ctx, registration(), :return,
+                     redirect_uri: @redirect,
+                     browser_binding: "browser",
+                     dpop: key,
+                     post_quantum: true,
+                     par: true,
+                     req_options: [plug: plug]
+                   )
+
+          query = started.url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+
+          assert query == %{
+                   "client_id" => registration().client_id,
+                   "request_uri" => "urn:example:par"
+                 }
+
+          assert {:ok, %{tokens: %TokenSet{token_type: "DPoP", dpop_jkt: jkt}}} =
+                   MCPAuthorization.callback(
+                     ctx,
+                     registration(),
+                     :return,
+                     %{"state" => started.state, "code" => "code"},
+                     transaction: started.transaction,
+                     browser_binding: "browser",
+                     dpop: key,
+                     post_quantum: true,
+                     req_options: [plug: plug]
+                   )
+
+          assert {:ok, ^jkt} = Attesto.Thumbprint.of_jwk(key)
+
+        {:error, :unsupported} ->
+          refute Attesto.MLDSA.supported?("ML-DSA-44")
+
+        {:error, reason} ->
+          flunk("capable ML-DSA runtime could not generate a fixture: #{inspect(reason)}")
+      end
     end
 
     test "pins MCP resource and scopes through authorization and token exchange" do
@@ -780,7 +1073,7 @@ defmodule AttestoClient.MCPAuthorizationTest do
                )
     end
 
-    test "rejects a DPoP callback option before code redemption" do
+    test "rejects an invalid DPoP callback key before code redemption" do
       ctx = context()
       reg = registration()
 
@@ -792,7 +1085,9 @@ defmodule AttestoClient.MCPAuthorizationTest do
 
       plug = fn _conn -> flunk("token request must not run") end
 
-      assert {:error, :unsupported_token_type} =
+      ctx = context(%{"dpop_signing_alg_values_supported" => ["ES256"]})
+
+      assert {:error, :invalid_dpop_key} =
                MCPAuthorization.callback(
                  ctx,
                  reg,
@@ -801,6 +1096,108 @@ defmodule AttestoClient.MCPAuthorizationTest do
                  transaction: started.transaction,
                  browser_binding: "browser",
                  dpop: :not_allowed,
+                 req_options: [plug: plug]
+               )
+    end
+
+    test "selects a peer-advertised algorithm for struct and raw-map RSA DPoP keys" do
+      key = JOSE.JWK.generate_key({:rsa, 2048})
+      {_metadata, raw_key} = JOSE.JWK.to_map(key)
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["PS256"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+          }
+        )
+
+      plug = fn conn ->
+        assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+        assert %{"alg" => "PS256"} = proof |> JOSE.JWS.peek_protected() |> JSON.decode!()
+        json(conn, 200, %{"access_token" => "access", "token_type" => "DPoP"})
+      end
+
+      for candidate <- [key, raw_key] do
+        assert {:ok, started} =
+                 MCPAuthorization.start(ctx, registration(), :return,
+                   redirect_uri: @redirect,
+                   browser_binding: "browser",
+                   dpop: candidate
+                 )
+
+        assert {:ok, %{tokens: %TokenSet{token_type: "DPoP"}}} =
+                 MCPAuthorization.callback(
+                   ctx,
+                   registration(),
+                   :return,
+                   %{"state" => started.state, "code" => "code"},
+                   transaction: started.transaction,
+                   browser_binding: "browser",
+                   dpop: candidate,
+                   req_options: [plug: plug]
+                 )
+      end
+    end
+
+    test "selects a peer-advertised algorithm for a raw-map Ed25519 DPoP key" do
+      {_metadata, key} = JOSE.JWK.generate_key({:okp, :Ed25519}) |> JOSE.JWK.to_map()
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["Ed25519"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{"dpop_signing_alg_values_supported" => ["Ed25519"]})
+          }
+        )
+
+      assert {:ok, started} =
+               MCPAuthorization.start(ctx, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser",
+                 dpop: key
+               )
+
+      plug = fn conn ->
+        assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+        assert %{"alg" => "Ed25519"} = proof |> JOSE.JWS.peek_protected() |> JSON.decode!()
+        json(conn, 200, %{"access_token" => "access", "token_type" => "DPoP"})
+      end
+
+      assert {:ok, %{tokens: %TokenSet{token_type: "DPoP"}}} =
+               MCPAuthorization.callback(
+                 ctx,
+                 registration(),
+                 :return,
+                 %{"state" => started.state, "code" => "code"},
+                 transaction: started.transaction,
+                 browser_binding: "browser",
+                 dpop: key,
+                 req_options: [plug: plug]
+               )
+    end
+
+    test "an explicit DPoP algorithm must be compatible and advertised everywhere" do
+      key = JOSE.JWK.generate_key({:rsa, 2048})
+      plug = fn _conn -> flunk("request must not run") end
+
+      ctx =
+        context(
+          %{"dpop_signing_alg_values_supported" => ["PS256"]},
+          %{
+            resource_metadata:
+              resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+          }
+        )
+
+      assert {:error, :unsupported_alg} =
+               MCPAuthorization.start(ctx, registration(), :return,
+                 redirect_uri: @redirect,
+                 browser_binding: "browser",
+                 dpop: key,
+                 alg: "RS256",
                  req_options: [plug: plug]
                )
     end
@@ -845,7 +1242,7 @@ defmodule AttestoClient.MCPAuthorizationTest do
                )
     end
 
-    test "refreshes without OIDC inputs, repeats the resource, and keeps Bearer-only policy" do
+    test "refreshes without OIDC inputs and repeats the resource" do
       coordinator = start_supervised!(RefreshCoordinator)
       ctx = context()
       reg = registration()
@@ -881,7 +1278,53 @@ defmodule AttestoClient.MCPAuthorizationTest do
                )
     end
 
-    test "preflights refresh authentication and Bearer-only policy" do
+    test "refreshes a DPoP token with the retained key and verifies the endpoint proof" do
+      coordinator = start_supervised!(RefreshCoordinator)
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      other_key = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+      ctx = context(%{"dpop_signing_alg_values_supported" => ["ES256"]})
+      reg = registration()
+
+      tokens = %TokenSet{
+        access_token: "old",
+        token_type: "DPoP",
+        dpop_jkt: jkt,
+        refresh_token: "refresh",
+        scope: "tools:read",
+        resources: [@resource],
+        issuer: @issuer,
+        client_id: reg.client_id
+      }
+
+      plug = fn conn ->
+        assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+
+        assert {:ok, %{jkt: ^jkt}} =
+                 Attesto.DPoP.verify_proof(proof,
+                   http_method: "POST",
+                   http_uri: @issuer <> "/token"
+                 )
+
+        json(conn, 200, %{"access_token" => "new", "token_type" => "DPoP"})
+      end
+
+      assert {:ok, %RefreshResult{tokens: %TokenSet{dpop_jkt: ^jkt}}} =
+               MCPAuthorization.refresh(ctx, reg, coordinator, :dpop_refresh, tokens,
+                 dpop: key,
+                 req_options: [plug: plug]
+               )
+
+      no_http = fn _conn -> flunk("mismatched DPoP key must fail before HTTP") end
+
+      assert {:error, :dpop_key_mismatch} =
+               MCPAuthorization.refresh(ctx, reg, coordinator, :wrong_dpop_key, tokens,
+                 dpop: other_key,
+                 req_options: [plug: no_http]
+               )
+    end
+
+    test "preflights refresh authentication and token binding policy" do
       coordinator = start_supervised!(RefreshCoordinator)
       plug = fn _conn -> flunk("refresh request must not run") end
 
@@ -914,9 +1357,9 @@ defmodule AttestoClient.MCPAuthorizationTest do
                  req_options: [plug: plug]
                )
 
-      assert {:error, :unsupported_token_type} =
+      assert {:error, :invalid_dpop_key} =
                MCPAuthorization.refresh(
-                 context(),
+                 context(%{"dpop_signing_alg_values_supported" => ["ES256"]}),
                  registration(),
                  coordinator,
                  :dpop_option,
@@ -975,6 +1418,243 @@ defmodule AttestoClient.MCPAuthorizationTest do
                )
     end
 
+    test "builds a fresh DPoP proof bound to the MCP request and access token" do
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+
+      ctx =
+        context(%{}, %{
+          resource_metadata:
+            resource_metadata(%{
+              "dpop_bound_access_tokens_required" => true,
+              "dpop_signing_alg_values_supported" => ["ES256"]
+            })
+        })
+
+      tokens = %TokenSet{
+        access_token: "token",
+        token_type: "DPoP",
+        dpop_jkt: jkt,
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      assert {:ok, headers} =
+               MCPAuthorization.authorization_headers(ctx, tokens, "POST", @resource,
+                 dpop: key,
+                 dpop_nonce: "server-nonce",
+                 now: 1_700_000_000,
+                 jti: "proof-id"
+               )
+
+      assert {"authorization", "DPoP token"} in headers
+      {"dpop", proof} = List.keyfind!(headers, "dpop", 0)
+      claims = proof |> JOSE.JWS.peek_payload() |> JSON.decode!()
+      assert claims["htm"] == "POST"
+      assert claims["htu"] == @resource
+      assert claims["nonce"] == "server-nonce"
+      assert claims["jti"] == "proof-id"
+      assert is_binary(claims["ath"])
+    end
+
+    test "authorization_headers handles Bearer and refuses missing or changed DPoP keys" do
+      bearer = %TokenSet{
+        access_token: "bearer-token",
+        token_type: "Bearer",
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      assert {:ok, [{"authorization", "Bearer bearer-token"}]} =
+               MCPAuthorization.authorization_headers(context(), bearer, "GET", @resource)
+
+      required =
+        context(%{}, %{
+          resource_metadata: resource_metadata(%{"dpop_bound_access_tokens_required" => true})
+        })
+
+      assert {:error, :unsupported_token_type} =
+               MCPAuthorization.authorization_header(required, bearer)
+
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      other = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+
+      dpop = %TokenSet{
+        bearer
+        | token_type: "DPoP",
+          dpop_jkt: jkt
+      }
+
+      assert {:error, :missing_dpop_key} =
+               MCPAuthorization.authorization_headers(required, dpop, "GET", @resource)
+
+      assert {:error, :dpop_key_mismatch} =
+               MCPAuthorization.authorization_headers(required, dpop, "GET", @resource,
+                 dpop: other
+               )
+    end
+
+    test "rejects a DPoP proof algorithm not advertised by the resource" do
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+
+      ctx =
+        context(%{}, %{
+          resource_metadata:
+            resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+        })
+
+      tokens = %TokenSet{
+        access_token: "token",
+        token_type: "DPoP",
+        dpop_jkt: jkt,
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      assert {:error, :unsupported_alg} =
+               MCPAuthorization.authorization_headers(ctx, tokens, "POST", @resource, dpop: key)
+    end
+
+    test "rejects a DPoP option for a Bearer token before algorithm selection" do
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+
+      bearer = %TokenSet{
+        access_token: "bearer-token",
+        token_type: "Bearer",
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      ctx =
+        context(%{}, %{
+          resource_metadata:
+            resource_metadata(%{"dpop_signing_alg_values_supported" => ["PS256"]})
+        })
+
+      assert {:error, :invalid_token_type} =
+               MCPAuthorization.authorization_headers(ctx, bearer, "GET", @resource, dpop: key)
+    end
+
+    test "binds Bearer and DPoP headers to the protected-resource URL" do
+      bearer = %TokenSet{
+        access_token: "bearer-token",
+        token_type: "Bearer",
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      assert {:ok, [{"authorization", "Bearer bearer-token"}]} =
+               MCPAuthorization.authorization_headers(
+                 context(),
+                 bearer,
+                 "GET",
+                 @resource <> "?cursor=next"
+               )
+
+      for url <- [
+            "https://other.example.com/service/mcp",
+            "https://mcp.example.com/other",
+            @resource <> "#fragment",
+            "http://mcp.example.com/service/mcp"
+          ] do
+        assert {:error, :resource_request_mismatch} =
+                 MCPAuthorization.authorization_headers(context(), bearer, "GET", url)
+      end
+
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+
+      dpop = %TokenSet{
+        access_token: "dpop-token",
+        token_type: "DPoP",
+        dpop_jkt: jkt,
+        issuer: @issuer,
+        resources: [@resource]
+      }
+
+      request_url = @resource <> "?cursor=next"
+
+      assert {:ok, headers} =
+               MCPAuthorization.authorization_headers(context(), dpop, "POST", request_url,
+                 dpop: key
+               )
+
+      assert {"authorization", "DPoP dpop-token"} in headers
+      {"dpop", proof} = List.keyfind!(headers, "dpop", 0)
+
+      assert {:ok, %{jkt: ^jkt}} =
+               Attesto.DPoP.verify_proof(proof,
+                 http_method: "POST",
+                 http_uri: request_url,
+                 access_token: "dpop-token"
+               )
+
+      for url <- ["https://other.example.com/service/mcp", "https://mcp.example.com/other"] do
+        assert {:error, :resource_request_mismatch} =
+                 MCPAuthorization.authorization_headers(context(), dpop, "POST", url, dpop: key)
+      end
+
+      origin = "https://mcp.example.com"
+      origin_context = context(%{}, %{resource: origin})
+      origin_tokens = %{bearer | resources: [origin]}
+
+      assert {:ok, [{"authorization", "Bearer bearer-token"}]} =
+               MCPAuthorization.authorization_headers(
+                 origin_context,
+                 origin_tokens,
+                 "GET",
+                 origin <> "/service/mcp"
+               )
+    end
+
+    test "honors both loopback HTTP option spellings for resource DPoP proofs" do
+      resource = "http://127.0.0.1:4100/mcp"
+      key = JOSE.JWK.generate_key({:ec, "P-256"})
+      {:ok, jkt} = TokenSet.dpop_thumbprint(dpop: key)
+
+      ctx =
+        context(%{}, %{
+          resource: resource,
+          resource_metadata:
+            resource_metadata(%{
+              "resource" => resource,
+              "dpop_bound_access_tokens_required" => true,
+              "dpop_signing_alg_values_supported" => ["ES256"]
+            })
+        })
+
+      tokens = %TokenSet{
+        access_token: "token",
+        token_type: "DPoP",
+        dpop_jkt: jkt,
+        issuer: @issuer,
+        resources: [resource]
+      }
+
+      assert {:error, :resource_request_mismatch} =
+               MCPAuthorization.authorization_headers(ctx, tokens, "POST", resource, dpop: key)
+
+      for opts <- [
+            [dpop: key, outbound: [allow_loopback_http: true]],
+            [dpop: key, allow_http: true]
+          ] do
+        assert {:ok, headers} =
+                 MCPAuthorization.authorization_headers(ctx, tokens, "POST", resource, opts)
+
+        {"dpop", proof} = List.keyfind!(headers, "dpop", 0)
+
+        assert {:ok, %{jkt: ^jkt}} =
+                 Attesto.DPoP.verify_proof(proof,
+                   http_method: "POST",
+                   http_uri: resource,
+                   access_token: "token",
+                   allow_http: true
+                 )
+      end
+    end
+
     test "unions step-up scopes and stops at the retry limit" do
       challenge = ~s(Bearer error="insufficient_scope", scope="files:write tools:read")
 
@@ -990,6 +1670,40 @@ defmodule AttestoClient.MCPAuthorizationTest do
 
       assert {:error, :not_insufficient_scope} =
                MCPAuthorization.step_up(context(), ~s(Bearer error="invalid_token"))
+
+      assert {:ok, dpop} =
+               MCPAuthorization.step_up(
+                 context(),
+                 ~s(DPoP error="insufficient_scope", scope="dpop:write")
+               )
+
+      assert dpop.scopes == ["tools:read", "dpop:write"]
+
+      parsed =
+        AttestoClient.WWWAuthenticate.parse(
+          ~s(DPoP error="insufficient_scope", scope="parsed:write")
+        )
+
+      assert {:ok, parsed_step_up} = MCPAuthorization.step_up(context(), parsed)
+      assert parsed_step_up.scopes == ["tools:read", "parsed:write"]
+
+      assert {:error, :invalid_challenge} =
+               MCPAuthorization.step_up(context(), [
+                 %{scheme: "dpop", params: %{}, token68: nil},
+                 %{scheme: "bearer"}
+               ])
+
+      assert {:error, :invalid_challenge} =
+               MCPAuthorization.step_up(context(), [challenge, %{scheme: "dpop"}])
+
+      for malformed <- [
+            %{scheme: "dpop", params: %{}, token68: nil},
+            123,
+            [%{scheme: "dpop", params: %{error: "insufficient_scope"}, token68: nil}]
+          ] do
+        assert {:error, :invalid_challenge} =
+                 MCPAuthorization.step_up(context(), malformed)
+      end
     end
   end
 

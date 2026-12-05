@@ -103,7 +103,9 @@ defmodule AttestoClient.AuthorizationCode do
   override a required PAR policy. DPoP keys supplied at start are bound to the transaction and
   must also be supplied at callback; their thumbprint is sent as `dpop_jkt`.
   `:alg`, `:kid`, and `:now` configure the DPoP proofs and must remain
-  compatible with the retained key and selected profile.
+  compatible with the retained key and selected profile. RFC 9964 ML-DSA
+  proofs additionally require `post_quantum: true`; FAPI and HAIP retain their
+  classical algorithm policies.
 
   Set exactly one of `haip: true` or `fapi?: true` to select the stored profile.
   Both require authenticated PAR, the authorization response's `iss`, and a
@@ -607,7 +609,8 @@ defmodule AttestoClient.AuthorizationCode do
     * `:redirect_uri` - the value sent on the authorization request.
     * `:code_verifier` - the PKCE verifier whose challenge was sent.
 
-  `:client_auth`, `:dpop` (with `:dpop_nonce`, `:alg`, `:kid`, `:now`),
+  `:client_auth`, `:dpop` (with `:dpop_nonce`, `:alg`, `:kid`, `:now`,
+  and opt-in `:post_quantum`),
   `:attestation_challenge_received`, `:req_options`, `:resolver`, `:outbound`
   and `:timeout` mean what they mean to `callback/3`. With `:dpop` the returned token set is
   bound to that key's thumbprint. `:resource` adds RFC 8707 resource
@@ -803,6 +806,8 @@ defmodule AttestoClient.AuthorizationCode do
       :alg,
       :kid,
       :now,
+      :post_quantum,
+      :allow_http,
       :attestation_challenge_received
     ])
     |> Keyword.put(:client_id, transaction.client_id)

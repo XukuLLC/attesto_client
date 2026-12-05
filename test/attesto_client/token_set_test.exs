@@ -46,4 +46,27 @@ defmodule AttestoClient.TokenSetTest do
     assert tokens.dpop_jkt == nil
     assert tokens.extra["dpop_jkt"] == "untrusted-thumbprint"
   end
+
+  if not Attesto.MLDSA.supported?("ML-DSA-44") do
+    @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+  end
+
+  @tag :post_quantum
+  test "derives local provenance for an opted-in ML-DSA DPoP key" do
+    case Attesto.MLDSA.generate_key("ML-DSA-44") do
+      {:ok, key} ->
+        assert {:error, :invalid_dpop_key} = TokenSet.dpop_thumbprint(dpop: key)
+
+        assert {:ok, jkt} =
+                 TokenSet.dpop_thumbprint(dpop: key, post_quantum: true)
+
+        assert {:ok, ^jkt} = Attesto.Thumbprint.of_jwk(key)
+
+      {:error, :unsupported} ->
+        refute Attesto.MLDSA.supported?("ML-DSA-44")
+
+      {:error, reason} ->
+        flunk("capable ML-DSA runtime could not generate a fixture: #{inspect(reason)}")
+    end
+  end
 end

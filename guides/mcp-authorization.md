@@ -14,7 +14,7 @@ The coordinator provides:
 - issuer-bound pre-registration, Client ID Metadata Document, opt-in Dynamic
   Client Registration, or a host prompt;
 - authorization code + PKCE, refresh, exact RFC 8707 resource binding, and
-  Bearer-only presentation;
+  Bearer or RFC 9449 DPoP-bound presentation;
 - bounded `insufficient_scope` retries and safe authorization-server
   migration.
 
@@ -54,7 +54,7 @@ and every `WWW-Authenticate` field value:
   )
 ```
 
-The challenge's Bearer scope takes priority over
+The challenge's Bearer or DPoP scope takes priority over
 `scopes_supported` in protected-resource metadata. `offline_access: true` adds
 that scope only when the authorization server advertises it. No scope is
 invented when neither source supplies one.
@@ -168,9 +168,12 @@ and requested scopes. The callback also checks that those pins match the
 supplied MCP context and registration before token HTTP. It validates an RFC
 9207 response issuer when
 advertised, repeats the resource at the token endpoint, retains requested
-scope when the response omits it, and refuses a non-Bearer access token.
-DPoP options are refused before creating or consuming authorization state;
-core MCP authorization here uses Bearer tokens only.
+scope when the response omits it. Bearer tokens are accepted unless protected-
+resource metadata requires DPoP. When `dpop_bound_access_tokens_required` is
+true, supply the same `:dpop` private key to `start/4`, `callback/5`, refresh,
+and resource requests. The authorization-server and resource algorithm lists
+are checked before the browser flow when either publishes
+`dpop_signing_alg_values_supported`.
 
 ## 4. Present, step up, and refresh
 
@@ -183,9 +186,41 @@ token set:
 ```
 
 This refuses a token set bound to another issuer or resource and always emits
-the registered `Bearer` spelling.
+the registered `Bearer` spelling. It deliberately refuses DPoP-bound tokens,
+because those require a fresh proof for each request. Use the multi-header API
+for either token type:
 
-When the resource returns a Bearer `insufficient_scope` challenge, union its
+```elixir
+request_opts = if tokens.dpop_jkt, do: [dpop: dpop_key], else: []
+
+{:ok, headers} =
+  AttestoClient.MCPAuthorization.authorization_headers(
+    authorization,
+    tokens,
+    "POST",
+    authorization.resource,
+    request_opts
+  )
+```
+
+For Bearer, `headers` contains only `Authorization`. For DPoP it contains
+`Authorization: DPoP ...` and a fresh `DPoP` proof with `ath`. On a
+`use_dpop_nonce` response, validate the server nonce and call the function
+again with `dpop_nonce: nonce`; never reuse a proof. RFC 9964 ML-DSA DPoP
+requires `post_quantum: true`. When a peer publishes
+`dpop_signing_alg_values_supported`, that list must include the selected
+ML-DSA algorithm. Generic signed response verification and HAIP/FAPI profiles
+remain classical.
+Passing `:dpop` with a Bearer token is rejected instead of silently ignoring
+the key.
+
+`authorization_headers/5` also binds the outbound request URL to the
+discovered protected resource. A resource identifier with a path permits that
+exact path (and an optional query); an origin identifier permits paths only on
+that exact origin. A different origin or protected-resource path is refused
+before either a Bearer token or DPoP proof is returned.
+
+When the resource returns a Bearer or DPoP `insufficient_scope` challenge, union its
 scope with every scope previously requested and run authorization again:
 
 ```elixir
@@ -210,11 +245,14 @@ the token set and registration bindings before sending anything:
     MyApp.MCPRefreshes,
     {:mcp_grant, account_id, authorization.resource},
     tokens,
-    []
+    dpop: dpop_key
   )
 
 persist_token_set(result.tokens)
 ```
+
+Omit `:dpop` for a Bearer token. A DPoP refresh must use the same key whose
+thumbprint is retained on the token set.
 
 ## Authorization-server migration
 
@@ -241,4 +279,7 @@ outbound: [allow_loopback_http: true]
 
 The resource, challenge-selected metadata pointer, and issuer must each be
 loopback. This exception does not permit a challenge to select an arbitrary
-private network address.
+private network address. Pass the same `:outbound` option to
+`authorization_headers/5` when presenting a token to the loopback resource.
+The older top-level `allow_http: true` spelling remains accepted by that
+header helper for compatibility and is likewise limited to loopback.

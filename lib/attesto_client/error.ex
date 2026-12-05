@@ -290,6 +290,7 @@ defmodule AttestoClient.Error do
     refresh_timeout
     reserved_claim_conflict
     resource_mismatch
+    resource_request_mismatch
     response_encryption_key_mismatch
     response_issuer_not_supported
     response_too_large

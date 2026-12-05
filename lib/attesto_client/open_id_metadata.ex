@@ -65,6 +65,7 @@ defmodule AttestoClient.OpenIDMetadata do
          :ok <- validate_endpoints(metadata, opts),
          :ok <- optional_string_list(metadata, "response_types_supported", "code"),
          :ok <- optional_string_list(metadata, "grant_types_supported", "authorization_code"),
+         :ok <- optional_string_list(metadata, "dpop_signing_alg_values_supported", nil),
          :ok <- validate_pkce(metadata) do
       :ok
     else

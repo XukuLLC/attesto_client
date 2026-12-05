@@ -33,6 +33,8 @@ defmodule AttestoClient.DPoP do
           | {:kid, String.t()}
           | {:now, integer() | DateTime.t()}
           | {:jti, String.t()}
+          | {:post_quantum, boolean()}
+          | {:allow_http, boolean()}
 
   @type error ::
           :invalid_key
@@ -56,6 +58,9 @@ defmodule AttestoClient.DPoP do
   form the `htu` claim. Pass `:access_token` on a resource request so the proof
   carries the `ath` binding, and `:nonce` to echo a server-demanded DPoP nonce.
   `:alg`, `:kid`, and `:now` behave as in `AttestoClient.Wallet.Proof.build/2`.
+  RFC 9964 ML-DSA keys additionally require `post_quantum: true`; classical
+  algorithms remain the default. `allow_http: true` permits only loopback HTTP
+  development targets.
   """
   @spec proof(jwk(), String.t(), String.t(), [build_opt()]) ::
           {:ok, String.t()} | {:error, error()}
@@ -64,10 +69,14 @@ defmodule AttestoClient.DPoP do
   end
 
   @doc false
-  @spec resolve_alg(JOSE.JWK.t(), keyword()) ::
+  @spec resolve_alg(jwk(), keyword()) ::
           {:ok, String.t()}
           | {:error, :unsupported_alg | :unsupported_key | {:signing_failed, String.t()}}
-  def resolve_alg(%JOSE.JWK{} = jose_jwk, opts) when is_list(opts) do
-    Proof.resolve_alg(jose_jwk, opts)
+  def resolve_alg(jwk, opts) when is_list(opts) do
+    if is_struct(jwk, JOSE.JWK) or is_map(jwk),
+      do: Proof.resolve_alg(jwk, opts),
+      else: {:error, :unsupported_key}
   end
+
+  def resolve_alg(_jwk, _opts), do: {:error, :unsupported_key}
 end

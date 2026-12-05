@@ -105,6 +105,41 @@ defmodule AttestoClient.ClientCredentialsTest do
     assert is_binary(jkt)
   end
 
+  if not Attesto.MLDSA.supported?("ML-DSA-44") do
+    @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+  end
+
+  @tag :post_quantum
+  test "threads the ML-DSA opt-in through token-request DPoP proofs" do
+    case Attesto.MLDSA.generate_key("ML-DSA-44") do
+      {:ok, key} ->
+        plug = fn conn ->
+          assert [proof] = Plug.Conn.get_req_header(conn, "dpop")
+
+          assert {:ok, %{jkt: jkt}} =
+                   Attesto.DPoP.verify_proof(proof,
+                     http_method: "POST",
+                     http_uri: @issuer <> "/token",
+                     post_quantum: true
+                   )
+
+          assert {:ok, ^jkt} = Attesto.Thumbprint.of_jwk(key)
+          response(conn, "DPoP")
+        end
+
+        assert {:ok, %TokenSet{dpop_jkt: jkt}} =
+                 Token.client_credentials(options(plug, dpop: key, post_quantum: true))
+
+        assert {:ok, ^jkt} = Attesto.Thumbprint.of_jwk(key)
+
+      {:error, :unsupported} ->
+        refute Attesto.MLDSA.supported?("ML-DSA-44")
+
+      {:error, reason} ->
+        flunk("capable ML-DSA runtime could not generate a fixture: #{inspect(reason)}")
+    end
+  end
+
   test "does not expose an unsolicited nonce or inspect a bearer access token" do
     plug = fn conn ->
       assert Plug.Conn.get_req_header(conn, "dpop") == []

@@ -36,13 +36,14 @@ jobs:
           - elixir: "1.19.4"
             otp: "28.5.0.8"
           - elixir: "1.20.1"
-            otp: "29.1.2"
+            otp: "29.1.3"
             lint: true
+            pq: true
 
     env:
       MIX_ENV: test
       ATTESTO_PATH: ${{ (github.event_name == 'pull_request' || inputs.dependency_source == 'candidate') && '1' || '0' }}
-      REVIEWED_CORE_REF: 296d63a6029f899ffcacbd8a5d40ca2d755c60bc
+      REVIEWED_CORE_REF: 9c195be5b92b7eb69f84e7a51401dcea9d369aab
 
     steps:
       - name: Checkout code
@@ -131,10 +132,20 @@ jobs:
         run: >-
           mix run --no-compile -e 'dep = Enum.find(Mix.Dep.cached(), &(&1.app == :attesto));
           unless dep && dep.scm == Mix.SCM.Path && Path.expand(dep.opts[:dest]) == Path.expand("../attesto"), do: System.halt(1);
-          unless Application.spec(:attesto, :vsn) |> to_string() == "2.32.0", do: System.halt(1)'
+          unless Application.spec(:attesto, :vsn) |> to_string() == "2.37.0", do: System.halt(1)'
 
       - name: Run tests
         run: mix test --trace
+
+      - name: Require RFC 9964 capability on the post-quantum leg
+        if: ${{ matrix.pq }}
+        run: >-
+          mix run --no-compile -e 'unless Attesto.MLDSA.supported?("ML-DSA-44"),
+          do: raise("OTP 29 post-quantum leg requires ML-DSA-44 (OpenSSL 3.5+)")'
+
+      - name: Run post-quantum tests without skips
+        if: ${{ matrix.pq }}
+        run: mix test --only post_quantum --trace
 
       - name: Check formatting
         if: ${{ matrix.lint }}
@@ -167,7 +178,7 @@ jobs:
         run: mix docs --warnings-as-errors
 
   attesto-2-hex:
-    name: Published Attesto 2.32.0 compatibility
+    name: Published Attesto 2.37.0 compatibility
     if: github.event_name != 'pull_request' && inputs.dependency_source != 'candidate'
     runs-on: ubuntu-latest
 
@@ -182,7 +193,7 @@ jobs:
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "1.20.1"
-          otp-version: "29.1.2"
+          otp-version: "29.1.3"
 
       - name: Set up Python (PyJWT parity leg)
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -205,7 +216,7 @@ jobs:
       - name: Assert published hardened Attesto dependency
         run: >-
           mix run --no-compile -e 'version = Application.spec(:attesto, :vsn) |> to_string();
-          unless Version.match?(version, ">= 2.32.0 and < 3.0.0"), do: System.halt(1)'
+          unless Version.match?(version, ">= 2.37.0 and < 3.0.0"), do: System.halt(1)'
 
       - name: Run tests against published Attesto 2
         run: mix test --trace
