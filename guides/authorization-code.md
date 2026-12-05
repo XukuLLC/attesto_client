@@ -172,6 +172,20 @@ advertised compliant algorithm in the order ES256, PS256, Ed25519, EdDSA;
 an explicitly incompatible algorithm fails locally. Verification also checks
 the selected issuer key's FAPI algorithm and strength rules.
 
+The ES256-first automatic order is retained for interoperability with existing
+registrations; it is not a deployment recommendation. When the issuer
+advertises PS256 and the client registration permits it, set
+`id_token_alg: "PS256"` explicitly to prefer the RSA-PSS ID Token profile. This
+selection is retained with the transaction and token set. It does not select
+the algorithm for client authentication or DPoP: configure those independently.
+Outside FAPI, a generic OIDC transaction can explicitly select ES384 with a
+P-384 issuer key when the provider advertises it and the client registration
+permits it. For DPoP, use ES384 with a new P-384 key or PS256 with a new
+RSA-3072 key only when the authorization and resource servers accept the
+choice. ES384 and PS256 are classical interim bridges, not post-quantum
+protection. RFC 9964 ML-DSA DPoP requires `post_quantum: true` and peer support,
+and remains outside FAPI and HAIP's classical algorithm policy.
+
 Issued token sets retain local `profile`, `client_auth_binding`, `client_id`,
 `issuer` and `id_token_alg` provenance alongside `dpop_jkt`. These values are
 derived from the trusted transaction rather than token-endpoint JSON. Retain the full token

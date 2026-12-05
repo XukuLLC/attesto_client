@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Document and regression-test the existing explicit FAPI
+  `id_token_alg: "PS256"` preference without changing the ES256-first automatic
+  selection used by existing deployments. Document explicit ES384/P-384 for
+  generic OIDC and DPoP deployments where peer metadata permits it. Clarify
+  that ES384 and PS256 are classical interim bridges, while ML-DSA remains an
+  explicit post-quantum opt-in outside FAPI and HAIP.
+
 ## [2.27.0] - 2026-12-05
 
 Requires `attesto >= 2.37.0 and < 3.0.0`.

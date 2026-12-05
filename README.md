@@ -84,11 +84,19 @@ with an explicit `post_quantum: true` option. MCP authorization also checks
 matching authorization-server and protected-resource metadata when those peers
 publish algorithm lists. Generic ID Token, JARM, UserInfo, and signed-
 introspection verification remains on the package's classical algorithm
-policy; FAPI and HAIP remain classical. Prefer a
-patched OTP 29 runtime with RFC 10024 hybrid TLS, and use RSA-3072 with PS256 as
-a current FAPI-compatible migration step. Wallet response encryption remains
-on its standardized ECDH-ES/P-256 path; this package does not introduce a
-private ML-KEM JWE encoding. See the core
+policy; FAPI and HAIP remain classical. Prefer a patched OTP 29 runtime with
+RFC 10024 hybrid TLS. Where the issuer advertises and the client registration
+permits it, FAPI OIDC operators can set `id_token_alg: "PS256"` explicitly as
+an interim classical hardening step. The automatic FAPI selection remains
+ES256-first for existing interoperability. Outside FAPI, generic OIDC callers
+can select `id_token_alg: "ES384"` when the issuer advertises it and the client
+registration permits it. DPoP is a separate algorithm choice: use ES384 with a
+new P-384 key or PS256 with an RSA-3072 key only when the authorization and
+resource servers accept it, or use RFC 9964 ML-DSA with the explicit
+post-quantum opt-in where the protocol profile and peer metadata permit it.
+ES384 and PS256 are classical migration options, not post-quantum protection.
+Wallet response encryption remains on its standardized ECDH-ES/P-256 path;
+this package does not introduce a private ML-KEM JWE encoding. See the core
 [post-quantum deployment guide](https://github.com/XukuLLC/attesto/blob/main/guides/post_quantum.md).
 
 ## What it provides
