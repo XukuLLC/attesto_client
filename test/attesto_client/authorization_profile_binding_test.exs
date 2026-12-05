@@ -671,6 +671,25 @@ defmodule AttestoClient.AuthorizationProfileBindingTest do
              )
   end
 
+  test "FAPI allows an explicit advertised PS256 ID Token preference" do
+    opts =
+      authenticated_options(:fapi?, &par/1)
+      |> Keyword.merge(protocol: :oidc, scopes: ["openid"], id_token_alg: "PS256")
+
+    metadata =
+      Map.merge(opts[:metadata], %{
+        "jwks_uri" => @issuer <> "/jwks",
+        "id_token_signing_alg_values_supported" => ["ES256", "PS256"],
+        "response_types_supported" => ["code"],
+        "subject_types_supported" => ["public"]
+      })
+
+    store = store()
+    assert {:ok, started} = AuthorizationCode.start(store, Keyword.put(opts, :metadata, metadata))
+    assert {:ok, transaction} = Store.take(store, started.state)
+    assert transaction.id_token_alg == "PS256"
+  end
+
   test "generic unsolicited DPoP responses require signing material" do
     store = store()
     assert {:ok, started} = AuthorizationCode.start(store, options())

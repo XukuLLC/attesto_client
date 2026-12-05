@@ -64,7 +64,13 @@ defmodule AttestoClient.AuthorizationCode do
 
   Discovery is fetched unless `:metadata` is supplied. `:scopes` defaults to
   `["openid"]` and must include `openid`. `:id_token_alg` defaults to `"RS256"`
-  and must match the client's registration and the provider metadata.
+  and must match the client's registration and the provider metadata. For FAPI
+  OIDC, omitting it retains the interoperability order ES256, PS256, Ed25519,
+  EdDSA. An operator whose registration and issuer metadata permit PS256 can
+  set `id_token_alg: "PS256"` explicitly as an interim classical hardening
+  step without changing that automatic order for existing deployments. This
+  ID Token verification choice is independent of client-authentication and
+  DPoP signing algorithms.
 
   Additional request values may be supplied in `:authorization_params`, but
   protocol-bound parameters and client-authentication fields cannot be
