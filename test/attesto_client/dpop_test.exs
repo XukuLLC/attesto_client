@@ -83,6 +83,41 @@ defmodule AttestoClient.DPoPTest do
                )
     end
 
+    if not Attesto.MLDSA.supported?("ML-DSA-44") do
+      @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+    end
+
+    @tag :post_quantum
+    test "keeps ML-DSA opt-in and interoperates with the core verifier" do
+      case Attesto.MLDSA.generate_key("ML-DSA-44") do
+        {:ok, key} ->
+          assert {:error, :unsupported_alg} =
+                   DPoP.proof(key, "POST", @htu, now: 1_700_000_000)
+
+          assert {:ok, jwt} =
+                   DPoP.proof(key, "POST", @htu,
+                     now: 1_700_000_000,
+                     post_quantum: true
+                   )
+
+          assert header(jwt)["alg"] == "ML-DSA-44"
+
+          assert {:ok, _verified} =
+                   Attesto.DPoP.verify_proof(jwt,
+                     http_method: "POST",
+                     http_uri: @htu,
+                     now: 1_700_000_000,
+                     post_quantum: true
+                   )
+
+        {:error, :unsupported} ->
+          refute Attesto.MLDSA.supported?("ML-DSA-44")
+
+        {:error, reason} ->
+          flunk("capable ML-DSA runtime could not generate a fixture: #{inspect(reason)}")
+      end
+    end
+
     test "rejects an explicit algorithm that conflicts with the JWK declaration" do
       key = JOSE.JWK.generate_key({:rsa, 2048})
       {_type, private_jwk} = JOSE.JWK.to_map(key)

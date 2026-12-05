@@ -6,7 +6,7 @@ defmodule AttestoClient.MCPAuthorization do
   without introducing an MCP authorization profile. The existing profiles
   bind OAuth security bundles such as HAIP and FAPI; MCP
   instead coordinates protected-resource discovery, authorization-server
-  discovery, registration selection, scope escalation, and Bearer token use.
+  discovery, registration selection, scope escalation, and access-token use.
 
   `discover/2` follows an RFC 9728 `resource_metadata` challenge pointer when
   present. Otherwise it tries the path-specific Protected Resource Metadata
@@ -25,14 +25,17 @@ defmodule AttestoClient.MCPAuthorization do
   to `AttestoClient.AuthorizationCode` and `AttestoClient.Token`. They pin the
   discovered issuer and metadata, send the MCP resource on authorization and
   token requests, retain requested scopes when the token response omits them,
-  and accept only Bearer access tokens. This package does not implement the MCP
-  JSON-RPC transport; `authorization_header/2` and `step_up/3` provide the
-  transport-facing policy points.
+  and support both Bearer and RFC 9449 DPoP-bound access tokens. A resource
+  advertising `dpop_bound_access_tokens_required: true` is failed locally
+  unless the caller supplies a DPoP key. This package does not implement the MCP
+  JSON-RPC transport; `authorization_header/2`, `authorization_headers/5`, and
+  `step_up/3` provide the transport-facing policy points.
   """
 
   alias Attesto.ClientIdMetadata
   alias AttestoClient.AuthorizationCode
   alias AttestoClient.Discovery
+  alias AttestoClient.DPoP
   alias AttestoClient.DynamicClientRegistration
   alias AttestoClient.MCPAuthorization.Registration
   alias AttestoClient.RefreshResult
@@ -66,6 +69,7 @@ defmodule AttestoClient.MCPAuthorization do
           | :client_registration_required
           | :invalid_client_id_metadata
           | :invalid_client_metadata
+          | :invalid_challenge
           | :invalid_dynamic_registration
           | :invalid_offline_access
           | :invalid_pre_registered_clients
@@ -74,8 +78,10 @@ defmodule AttestoClient.MCPAuthorization do
           | :invalid_registration_response
           | :invalid_scope_retry_limit
           | :invalid_scopes
+          | :invalid_token_type
           | :missing_pkce_support
           | :not_insufficient_scope
+          | :resource_request_mismatch
           | :scope_retry_limit
           | :token_binding_mismatch
           | :unsupported_token_endpoint_auth_method
@@ -97,7 +103,7 @@ defmodule AttestoClient.MCPAuthorization do
 
   def discover(resource, opts) when is_binary(resource) and is_list(opts) do
     with :ok <- AttestoClient.Outbound.validate(opts),
-         opts = bearer_challenge_options(opts),
+         {:ok, opts} <- oauth_challenge_options(opts),
          {:ok, offline_access?} <- offline_access(opts),
          {:ok, resolution} <- discover_resolution(resource, opts),
          :ok <- validate_mcp_metadata(resolution, opts),
@@ -172,7 +178,8 @@ defmodule AttestoClient.MCPAuthorization do
       when is_list(opts) do
     with :ok <- registration_matches(context, registration),
          :ok <- validate_auth_method(registration, context.authorization_server),
-         :ok <- reject_dpop_option(opts) do
+         :ok <- require_dpop_key(context, opts),
+         {:ok, opts} <- dpop_options(context, opts, :flow) do
       AuthorizationCode.start(store, oauth_options(context, registration, opts))
     end
   end
@@ -180,7 +187,7 @@ defmodule AttestoClient.MCPAuthorization do
   def start(_context, _registration, _store, _opts), do: {:error, :invalid_registration}
 
   @doc """
-  Complete MCP authorization and require a Bearer access token.
+  Complete MCP authorization and require a supported access-token type.
 
   Callback validation, including exact authorization-response issuer checking
   before code redemption, is performed by `AuthorizationCode.callback/3`.
@@ -197,7 +204,8 @@ defmodule AttestoClient.MCPAuthorization do
       when is_list(opts) do
     with :ok <- registration_matches(context, registration),
          :ok <- validate_auth_method(registration, context.authorization_server),
-         :ok <- reject_dpop_option(opts),
+         :ok <- require_dpop_key(context, opts),
+         {:ok, opts} <- dpop_options(context, opts, :flow),
          {:ok, result} <-
            AuthorizationCode.callback_bound(
              store,
@@ -210,7 +218,7 @@ defmodule AttestoClient.MCPAuthorization do
              },
              Keyword.put(opts, :client_auth, registration.client_auth)
            ),
-         :ok <- bearer_token(result.tokens) do
+         :ok <- supported_token(context, result.tokens) do
       {:ok, result}
     end
   end
@@ -222,8 +230,8 @@ defmodule AttestoClient.MCPAuthorization do
   Refresh an MCP token through the generic single-flight coordinator.
 
   The plain OAuth mode skips OIDC subject and JWKS processing. The retained MCP
-  resource is repeated, the registration stays issuer-bound, and a non-Bearer
-  result is refused.
+  resource is repeated, the registration stays issuer-bound, and the result
+  must be Bearer or locally bound to the retained DPoP key.
   """
   @spec refresh(t(), Registration.t(), GenServer.server(), term(), TokenSet.t(), keyword()) ::
           {:ok, RefreshResult.t()} | {:error, term()}
@@ -236,25 +244,24 @@ defmodule AttestoClient.MCPAuthorization do
         opts
       )
       when is_list(opts) do
-    refresh_opts =
-      opts
-      |> Keyword.merge(
-        protocol: :oauth,
-        token_endpoint: context.authorization_server["token_endpoint"],
-        issuer: context.issuer,
-        client_id: registration.client_id,
-        client_auth: registration.client_auth,
-        resource: context.resource
-      )
-
     with :ok <- registration_matches(context, registration),
          :ok <- validate_auth_method(registration, context.authorization_server),
          :ok <- token_matches(context, registration, tokens),
-         :ok <- bearer_token(tokens),
-         :ok <- reject_dpop_option(opts),
+         :ok <- supported_token(context, tokens),
+         :ok <- require_dpop_key(context, opts),
+         {:ok, opts} <- dpop_options(context, opts, :flow),
+         refresh_opts =
+           Keyword.merge(opts,
+             protocol: :oauth,
+             token_endpoint: context.authorization_server["token_endpoint"],
+             issuer: context.issuer,
+             client_id: registration.client_id,
+             client_auth: registration.client_auth,
+             resource: context.resource
+           ),
          {:ok, %RefreshResult{} = result} <-
            Token.refresh(coordinator, key, tokens, refresh_opts),
-         :ok <- bearer_token(result.tokens) do
+         :ok <- supported_token(context, result.tokens) do
       {:ok, result}
     end
   end
@@ -263,10 +270,12 @@ defmodule AttestoClient.MCPAuthorization do
     do: {:error, :invalid_registration}
 
   @doc """
-  Build the only Authorization header permitted by core MCP authorization.
+  Build a Bearer Authorization header for core MCP authorization.
 
   The token type is compared case-insensitively as OAuth requires, while the
-  emitted scheme uses the registered `Bearer` spelling. The token set must be
+  emitted scheme uses the registered `Bearer` spelling. DPoP tokens require a
+  per-request proof and are deliberately rejected here; use
+  `authorization_headers/5` for those. The token set must be
   retained for this context's exact issuer and sole MCP resource; this prevents
   accidentally sending one server's token to another server.
   """
@@ -275,12 +284,62 @@ defmodule AttestoClient.MCPAuthorization do
           | {:error, :unsupported_token_type | :token_binding_mismatch}
   def authorization_header(%__MODULE__{} = context, %TokenSet{} = tokens) do
     with :ok <- token_matches_context(context, tokens),
+         :ok <- bearer_allowed(context),
          :ok <- bearer_token(tokens) do
       {:ok, {"authorization", "Bearer " <> tokens.access_token}}
     end
   end
 
   def authorization_header(_context, _tokens), do: {:error, :token_binding_mismatch}
+
+  @doc """
+  Build the access-token headers for one MCP resource request.
+
+  Bearer tokens return only the registered `Bearer` Authorization scheme. A
+  DPoP token requires `:dpop` with the same private key used at the token
+  endpoint and returns both `Authorization: DPoP ...` and a fresh `DPoP` proof
+  bound to `method`, `url`, and the access token. `:dpop_nonce`, `:alg`,
+  `:kid`, `:now`, `:jti`, and `:post_quantum` are forwarded to
+  `AttestoClient.DPoP.proof/4`.
+  If a resource answers `use_dpop_nonce`, call this function again with the
+  validated server nonce; a proof is never reused.
+
+  The request URL must remain bound to the context's protected resource. A
+  resource URL with a path permits only that exact path (with an optional
+  request query); an origin resource permits any path on that exact origin.
+  This check applies to Bearer and DPoP tokens, so neither can be sent to an
+  unrelated endpoint accidentally. Loopback HTTP requires the documented
+  `outbound: [allow_loopback_http: true]`; `allow_http: true` remains an
+  equivalent compatibility option for this function only.
+
+  When protected-resource metadata publishes
+  `dpop_signing_alg_values_supported`, the locally selected proof algorithm
+  must be in that list. Absence of the member does not imply a default.
+  """
+  @spec authorization_headers(t(), TokenSet.t(), String.t(), String.t(), keyword()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, term()}
+  def authorization_headers(context, tokens, method, url, opts \\ [])
+
+  def authorization_headers(
+        %__MODULE__{} = context,
+        %TokenSet{} = tokens,
+        method,
+        url,
+        opts
+      )
+      when is_binary(method) and is_binary(url) and is_list(opts) do
+    with :ok <- token_matches_context(context, tokens),
+         :ok <- supported_token(context, tokens),
+         :ok <- resource_request(context.resource, url, opts),
+         :ok <- reject_bearer_dpop_option(tokens, opts),
+         {:ok, allow_loopback_http?} <- allow_loopback_http(opts),
+         opts = Keyword.put(opts, :allow_http, allow_loopback_http?),
+         {:ok, opts} <- dpop_options(context, opts, :resource),
+         do: access_token_headers(context, tokens, method, url, opts)
+  end
+
+  def authorization_headers(_context, _tokens, _method, _url, _opts),
+    do: {:error, :token_binding_mismatch}
 
   @doc """
   Apply one MCP insufficient-scope challenge to an authorization context.
@@ -290,7 +349,7 @@ defmodule AttestoClient.MCPAuthorization do
   result is `{:error, :scope_retry_limit}`. A challenge without
   `error="insufficient_scope"` and a valid non-empty `scope` is not acted on.
   """
-  @spec step_up(t(), String.t() | [String.t()], keyword()) ::
+  @spec step_up(t(), String.t() | [String.t() | map()], keyword()) ::
           {:ok, t()} | {:error, error()}
   def step_up(context, www_authenticate, opts \\ [])
 
@@ -333,14 +392,16 @@ defmodule AttestoClient.MCPAuthorization do
     )
   end
 
-  defp bearer_challenge_options(opts) do
+  defp oauth_challenge_options(opts) do
     case Keyword.fetch(opts, :www_authenticate) do
       :error ->
-        opts
+        {:ok, opts}
 
       {:ok, headers} ->
-        challenges = headers |> WWWAuthenticate.parse() |> Enum.filter(&(&1.scheme == "bearer"))
-        Keyword.put(opts, :www_authenticate, challenges)
+        with {:ok, challenges} <- oauth_challenges(headers) do
+          challenges = Enum.filter(challenges, &(&1.scheme in ["bearer", "dpop"]))
+          {:ok, Keyword.put(opts, :www_authenticate, challenges)}
+        end
     end
   end
 
@@ -382,7 +443,7 @@ defmodule AttestoClient.MCPAuthorization do
   end
 
   defp challenge_or_resource_scopes(resource_metadata, opts) do
-    case WWWAuthenticate.bearer_scopes(Keyword.get(opts, :www_authenticate, [])) do
+    case oauth_challenge_scopes(Keyword.get(opts, :www_authenticate, [])) do
       {:ok, scopes} -> {:ok, scopes}
       :none -> {:ok, Map.get(resource_metadata, "scopes_supported", [])}
       {:error, :invalid_scope} -> {:error, :invalid_scopes}
@@ -787,10 +848,228 @@ defmodule AttestoClient.MCPAuthorization do
 
   defp bearer_token(_tokens), do: {:error, :unsupported_token_type}
 
-  defp reject_dpop_option(opts) do
-    if is_nil(Keyword.get(opts, :dpop)),
-      do: :ok,
-      else: {:error, :unsupported_token_type}
+  defp supported_token(context, %TokenSet{} = tokens) do
+    cond do
+      bearer_token(tokens) == :ok and not dpop_required?(context) ->
+        :ok
+
+      dpop_token?(tokens) ->
+        :ok
+
+      true ->
+        {:error, :unsupported_token_type}
+    end
+  end
+
+  defp require_dpop_key(context, opts) do
+    if dpop_required?(context) and is_nil(Keyword.get(opts, :dpop)),
+      do: {:error, :missing_dpop_key},
+      else: :ok
+  end
+
+  defp dpop_required?(%__MODULE__{resource_metadata: metadata}),
+    do: metadata["dpop_bound_access_tokens_required"] == true
+
+  defp bearer_allowed(context) do
+    if dpop_required?(context), do: {:error, :unsupported_token_type}, else: :ok
+  end
+
+  defp dpop_token?(%TokenSet{access_token: token, token_type: type, dpop_jkt: jkt})
+       when is_binary(token) and token != "" and is_binary(type) and is_binary(jkt) and jkt != "",
+       do: String.valid?(type) and String.downcase(type) == "dpop"
+
+  defp dpop_token?(_tokens), do: false
+
+  defp dpop_options(context, opts, use) do
+    case Keyword.get(opts, :dpop) do
+      nil ->
+        {:ok, opts}
+
+      key ->
+        with {:ok, primary, additional} <- advertised_dpop_algs(context, use),
+             {:ok, alg} <- select_dpop_alg(key, opts, primary, additional) do
+          {:ok, Keyword.put(opts, :alg, alg)}
+        end
+    end
+  end
+
+  defp advertised_dpop_algs(context, :flow) do
+    with {:ok, authorization_server_algs} <-
+           advertised_dpop_member(context.authorization_server),
+         {:ok, resource_algs} <- advertised_dpop_member(context.resource_metadata) do
+      {:ok, [authorization_server_algs], [resource_algs]}
+    end
+  end
+
+  defp advertised_dpop_algs(context, :resource) do
+    with {:ok, resource_algs} <- advertised_dpop_member(context.resource_metadata) do
+      {:ok, [resource_algs], []}
+    end
+  end
+
+  defp advertised_dpop_member(metadata) do
+    case Map.fetch(metadata, "dpop_signing_alg_values_supported") do
+      :error ->
+        {:ok, nil}
+
+      {:ok, values} when is_list(values) and values != [] ->
+        if Enum.all?(values, &(is_binary(&1) and &1 != "")),
+          do: {:ok, values},
+          else: {:error, :invalid_metadata}
+
+      {:ok, _invalid} ->
+        {:error, :invalid_metadata}
+    end
+  end
+
+  defp select_dpop_alg(key, opts, primary, additional) do
+    case Keyword.get(opts, :alg) do
+      alg when not is_nil(alg) ->
+        with {:ok, resolved} <- resolve_dpop_alg(key, opts),
+             true <-
+               accepted_by_every_peer?(resolved, primary ++ additional) or
+                 {:error, :unsupported_alg} do
+          {:ok, resolved}
+        end
+
+      nil ->
+        with {:ok, resolved} <- select_compatible_dpop_alg(key, opts, primary),
+             :ok <- ensure_compatible_dpop_alg(key, opts, additional) do
+          {:ok, resolved}
+        end
+    end
+  end
+
+  defp select_compatible_dpop_alg(key, opts, advertised) do
+    default = DPoP.resolve_alg(key, opts)
+
+    resolved =
+      key
+      |> compatible_dpop_candidates(default, opts)
+      |> Enum.uniq()
+      |> Enum.filter(&accepted_by_every_peer?(&1, advertised))
+      |> Enum.find_value(&resolved_dpop_candidate(key, &1, opts))
+
+    dpop_selection_result(resolved, default)
+  end
+
+  defp compatible_dpop_candidates(key, default, opts) do
+    inferred = if match?({:ok, _alg}, default), do: [elem(default, 1)], else: []
+
+    compatible =
+      if is_struct(key, JOSE.JWK) or is_map(key),
+        do: Attesto.SigningAlg.compatible_algs(key, Keyword.take(opts, [:post_quantum])),
+        else: []
+
+    inferred ++ compatible
+  end
+
+  defp ensure_compatible_dpop_alg(key, opts, advertised) do
+    default = DPoP.resolve_alg(key, opts)
+
+    candidates =
+      key
+      |> compatible_dpop_candidates(default, opts)
+      |> Enum.uniq()
+      |> Enum.filter(&resolved_dpop_candidate(key, &1, opts))
+
+    if Enum.all?(advertised, fn
+         nil -> true
+         peer_algs -> Enum.any?(candidates, &(&1 in peer_algs))
+       end),
+       do: :ok,
+       else: {:error, :unsupported_alg}
+  end
+
+  defp resolved_dpop_candidate(key, alg, opts) do
+    case DPoP.resolve_alg(key, Keyword.put(opts, :alg, alg)) do
+      {:ok, resolved} -> resolved
+      _error -> nil
+    end
+  end
+
+  defp dpop_selection_result(resolved, _default) when is_binary(resolved), do: {:ok, resolved}
+  defp dpop_selection_result(nil, {:error, :unsupported_key}), do: {:error, :invalid_dpop_key}
+
+  defp dpop_selection_result(nil, {:error, {:signing_failed, _reason}}),
+    do: {:error, :invalid_dpop_key}
+
+  defp dpop_selection_result(nil, _default), do: {:error, :unsupported_alg}
+
+  defp resolve_dpop_alg(key, opts) do
+    case DPoP.resolve_alg(key, opts) do
+      {:ok, alg} -> {:ok, alg}
+      {:error, :unsupported_key} -> {:error, :invalid_dpop_key}
+      {:error, {:signing_failed, _reason}} -> {:error, :invalid_dpop_key}
+      {:error, :unsupported_alg} -> {:error, :unsupported_alg}
+    end
+  end
+
+  defp accepted_by_every_peer?(alg, advertised) do
+    Enum.all?(advertised, fn
+      nil -> true
+      peer_algs -> alg in peer_algs
+    end)
+  end
+
+  defp reject_bearer_dpop_option(tokens, opts) do
+    if bearer_token(tokens) == :ok and not is_nil(Keyword.get(opts, :dpop)),
+      do: {:error, :invalid_token_type},
+      else: :ok
+  end
+
+  defp access_token_headers(context, %TokenSet{} = tokens, method, url, opts) do
+    case bearer_token(tokens) do
+      :ok ->
+        {:ok, [{"authorization", "Bearer " <> tokens.access_token}]}
+
+      {:error, :unsupported_token_type} ->
+        dpop_access_token_headers(context, tokens, method, url, opts)
+    end
+  end
+
+  defp dpop_access_token_headers(_context, %TokenSet{} = tokens, method, url, opts) do
+    with {:ok, key} <- required_dpop_key(opts),
+         {:ok, jkt} <- dpop_key_thumbprint(key),
+         true <- jkt == tokens.dpop_jkt or {:error, :dpop_key_mismatch},
+         proof_opts =
+           opts
+           |> Keyword.take([
+             :dpop_nonce,
+             :alg,
+             :kid,
+             :now,
+             :jti,
+             :post_quantum,
+             :allow_http
+           ])
+           |> Enum.map(fn
+             {:dpop_nonce, nonce} -> {:nonce, nonce}
+             pair -> pair
+           end)
+           |> Keyword.put(:access_token, tokens.access_token)
+           |> Enum.reject(fn {_key, value} -> is_nil(value) end),
+         {:ok, proof} <- DPoP.proof(key, method, url, proof_opts) do
+      {:ok,
+       [
+         {"authorization", "DPoP " <> tokens.access_token},
+         {"dpop", proof}
+       ]}
+    end
+  end
+
+  defp required_dpop_key(opts) do
+    case Keyword.get(opts, :dpop) do
+      nil -> {:error, :missing_dpop_key}
+      key -> {:ok, key}
+    end
+  end
+
+  defp dpop_key_thumbprint(key) do
+    case Attesto.Thumbprint.of_jwk(key) do
+      {:ok, jkt} -> {:ok, jkt}
+      _invalid -> {:error, :invalid_dpop_key}
+    end
   end
 
   defp token_matches(context, registration, tokens) do
@@ -809,6 +1088,42 @@ defmodule AttestoClient.MCPAuthorization do
        else: {:error, :token_binding_mismatch}
   end
 
+  defp resource_request(resource, url, opts) do
+    with :ok <- AttestoClient.Outbound.validate(opts),
+         {:ok, allow_loopback_http?} <- allow_loopback_http(opts),
+         true <-
+           Attesto.URI.https_identifier?(url,
+             allow_loopback_http: allow_loopback_http?
+           ) or {:error, :resource_request_mismatch},
+         true <- resource_url?(resource, url) or {:error, :resource_request_mismatch} do
+      :ok
+    end
+  end
+
+  defp allow_loopback_http(opts) do
+    case Keyword.get(opts, :allow_http, false) do
+      value when is_boolean(value) ->
+        {:ok, value or AttestoClient.Outbound.allow_loopback_http?(opts)}
+
+      _invalid ->
+        {:error, :resource_request_mismatch}
+    end
+  end
+
+  defp resource_url?(resource, url) do
+    with true <- Attesto.URI.same_origin?(resource, url),
+         {:ok, resource_uri} <- URI.new(resource),
+         {:ok, request_uri} <- URI.new(url) do
+      resource_path = Attesto.URI.normalize_path(resource_uri.path)
+      request_path = Attesto.URI.normalize_path(request_uri.path)
+
+      (resource_path == "/" or resource_path == request_path) and
+        (is_nil(resource_uri.query) or resource_uri.query == request_uri.query)
+    else
+      _invalid -> false
+    end
+  end
+
   defp scope_retry_limit(opts) do
     case Keyword.get(opts, :max_scope_retries, @default_scope_retries) do
       limit when is_integer(limit) and limit >= 0 -> {:ok, limit}
@@ -820,28 +1135,94 @@ defmodule AttestoClient.MCPAuthorization do
   defp below_scope_retry_limit(_attempts, _limit), do: {:error, :scope_retry_limit}
 
   defp insufficient_scope_challenge(headers) do
-    challenge =
-      headers
-      |> WWWAuthenticate.parse()
-      |> Enum.find(fn
-        %{scheme: "bearer", params: %{"error" => "insufficient_scope", "scope" => _scope}} ->
-          true
-
-        _challenge ->
-          false
-      end)
-
-    case challenge do
-      nil ->
-        {:error, :not_insufficient_scope}
-
-      challenge ->
-        case WWWAuthenticate.bearer_scopes([challenge]) do
-          {:ok, scopes} -> {:ok, scopes}
-          _invalid -> {:error, :invalid_scopes}
-        end
+    with {:ok, challenges} <- oauth_challenges(headers) do
+      challenges
+      |> Enum.find(&insufficient_scope?/1)
+      |> insufficient_scope_result()
     end
   end
+
+  defp insufficient_scope?(%{
+         scheme: scheme,
+         params: %{"error" => "insufficient_scope", "scope" => _scope}
+       })
+       when scheme in ["bearer", "dpop"],
+       do: true
+
+  defp insufficient_scope?(_challenge), do: false
+
+  defp insufficient_scope_result(nil), do: {:error, :not_insufficient_scope}
+
+  defp insufficient_scope_result(challenge) do
+    case oauth_challenge_scopes([challenge]) do
+      {:ok, scopes} -> {:ok, scopes}
+      _invalid -> {:error, :invalid_scopes}
+    end
+  end
+
+  defp oauth_challenge_scopes(headers) do
+    with {:ok, challenges} <- oauth_challenges(headers) do
+      challenges
+      |> Enum.find(&oauth_scope_challenge?/1)
+      |> oauth_challenge_scope()
+    end
+  end
+
+  defp oauth_scope_challenge?(challenge),
+    do: challenge.scheme in ["bearer", "dpop"] and Map.has_key?(challenge.params, "scope")
+
+  defp oauth_challenge_scope(nil), do: :none
+
+  defp oauth_challenge_scope(%{params: %{"scope" => scope}}) when is_binary(scope) do
+    scopes = String.split(scope, " ", trim: true)
+
+    if scopes != [] and Enum.all?(scopes, &Attesto.Scope.valid_token?/1),
+      do: {:ok, Enum.uniq(scopes)},
+      else: {:error, :invalid_scope}
+  end
+
+  defp oauth_challenge_scope(_invalid), do: {:error, :invalid_scope}
+
+  defp oauth_challenges([]), do: {:ok, []}
+
+  defp oauth_challenges(values) when is_list(values) do
+    cond do
+      Enum.all?(values, &is_map/1) and Enum.all?(values, &valid_parsed_challenge?/1) ->
+        {:ok,
+         Enum.map(values, &Map.update!(&1, :scheme, fn scheme -> String.downcase(scheme) end))}
+
+      Enum.all?(values, &is_binary/1) ->
+        {:ok, WWWAuthenticate.parse(values)}
+
+      true ->
+        {:error, :invalid_challenge}
+    end
+  end
+
+  defp oauth_challenges(nil), do: {:ok, []}
+
+  defp oauth_challenges(headers) when is_binary(headers),
+    do: {:ok, WWWAuthenticate.parse(headers)}
+
+  defp oauth_challenges(_invalid), do: {:error, :invalid_challenge}
+
+  defp valid_parsed_challenge?(%{scheme: scheme, params: params, token68: token68})
+       when is_binary(scheme) and is_map(params) do
+    valid_challenge_text?(scheme) and
+      valid_challenge_token68?(token68) and
+      Enum.all?(params, fn {key, _value} -> valid_challenge_text?(key) end)
+  end
+
+  defp valid_parsed_challenge?(_invalid), do: false
+
+  defp valid_challenge_token68?(nil), do: true
+  defp valid_challenge_token68?(token68) when is_binary(token68), do: String.valid?(token68)
+  defp valid_challenge_token68?(_invalid), do: false
+
+  defp valid_challenge_text?(value) when is_binary(value) and value != "",
+    do: String.valid?(value)
+
+  defp valid_challenge_text?(_invalid), do: false
 
   defp ordered_union(left, right) do
     Enum.reduce(right, Enum.uniq(left), fn value, acc ->

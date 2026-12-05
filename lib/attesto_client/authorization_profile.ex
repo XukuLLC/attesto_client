@@ -45,7 +45,14 @@ defmodule AttestoClient.AuthorizationProfile do
 
   @spec dpop_policy(atom(), keyword()) :: :ok | {:error, atom()}
   def dpop_policy(:generic, _opts), do: :ok
-  def dpop_policy(:haip, _opts), do: :ok
+
+  def dpop_policy(:haip, opts) do
+    case DPoP.resolve_alg(Keyword.get(opts, :dpop), Keyword.take(opts, [:alg, :post_quantum])) do
+      {:ok, "ML-DSA-" <> _parameter_set} -> {:error, :invalid_profile_dpop_key}
+      {:ok, _classical_alg} -> :ok
+      _invalid -> {:error, :invalid_profile_dpop_key}
+    end
+  end
 
   def dpop_policy(:fapi, opts) do
     with {:ok, jwk} <- Builder.normalize_key(Keyword.get(opts, :dpop)),

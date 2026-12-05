@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.27.0] - 2026-12-05
+
+Requires `attesto >= 2.37.0 and < 3.0.0`.
+
+### Added
+
+- `AttestoClient.MCPAuthorization` supports Bearer and RFC 9449 DPoP-bound
+  access tokens. It honors RFC 9728 `dpop_bound_access_tokens_required`, checks
+  that one key has an advertised compatible proof algorithm for each of the
+  authorization-server and resource legs (which may select different
+  algorithms), carries that key through authorization code and refresh, and
+  builds a fresh access-token-bound proof with `authorization_headers/5`.
+- RFC 9964 ML-DSA DPoP proof generation is available to generic and MCP OAuth
+  flows with explicit `post_quantum: true`. Generic signed-response
+  verification and the HAIP/FAPI profiles remain classical.
+
+### Changed
+
+- MCP discovery and scope step-up accept Bearer or DPoP challenges, including
+  callers that pass already-parsed `WWW-Authenticate` challenges.
+- The minimum `attesto` version is 2.37.0 for RFC 9964 AKP thumbprints,
+  ML-DSA DPoP construction, and compatible-algorithm preflight.
+
+### Security
+
+- A protected resource that requires DPoP fails locally without a key, rejects
+  Bearer downgrade, verifies key continuity at callback, refresh, and resource
+  request time, and never emits a DPoP-bound token under the Bearer scheme.
+- Invalid DPoP key values return a bounded error even when peer metadata
+  publishes an algorithm list; private key material is never placed in an
+  exception stack frame.
+- Present but malformed DPoP algorithm metadata fails closed, and a DPoP key
+  option cannot be silently ignored for a Bearer token.
+- MCP request headers are issued only for the retained protected-resource URL
+  (or a path on its exact origin when metadata identifies the origin), which
+  prevents a correctly bound token from being sent to an unrelated endpoint.
+
 ## [2.26.0] - 2026-11-26
 
 Requires `attesto >= 2.32.0 and < 3.0.0`.

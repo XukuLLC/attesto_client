@@ -97,6 +97,7 @@ defmodule AttestoClient.OAuthHTTP do
   RFC 9449 DPoP proof; the proof carries the `ath` binding to `access_token` and
   a `use_dpop_nonce` challenge is retried once with the server's `DPoP-Nonce`.
   `:alg`, `:kid`, and `:now` configure each freshly minted DPoP proof.
+  RFC 9964 ML-DSA proofs additionally require `post_quantum: true`.
   """
   @spec post_json(String.t(), map(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def post_json(endpoint, body, access_token, opts)
@@ -729,7 +730,13 @@ defmodule AttestoClient.OAuthHTTP do
           url: url,
           access_token: access_token,
           nonce: Keyword.get(opts, :dpop_nonce),
-          proof_opts: Keyword.take(opts, [:alg, :kid, :now])
+          proof_opts:
+            opts
+            |> Keyword.take([:alg, :kid, :now, :post_quantum, :allow_http])
+            |> Keyword.put_new(
+              :allow_http,
+              AttestoClient.Outbound.allow_loopback_http?(opts)
+            )
         }
     end
   end

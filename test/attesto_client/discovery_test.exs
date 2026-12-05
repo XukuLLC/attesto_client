@@ -687,6 +687,20 @@ defmodule AttestoClient.DiscoveryTest do
                Discovery.validate_metadata(document, @valid_issuer, protocol: :oauth)
     end
 
+    test ":oauth rejects a present malformed DPoP algorithm inventory" do
+      for invalid <- [nil, "PS256", 123, false, %{"alg" => "ES256"}, [], [123], [""]] do
+        document = valid_document(%{"dpop_signing_alg_values_supported" => invalid})
+
+        assert {:error, :invalid_metadata} =
+                 Discovery.validate_metadata(document, @valid_issuer, protocol: :oauth)
+      end
+
+      document = valid_document(%{"dpop_signing_alg_values_supported" => ["ES256"]})
+
+      assert {:ok, ^document} =
+               Discovery.validate_metadata(document, @valid_issuer, protocol: :oauth)
+    end
+
     test "gives the errors start/2 gives for the same document" do
       cases = [
         {valid_document(%{"issuer" => "https://other.example.com"}), :issuer_mismatch},

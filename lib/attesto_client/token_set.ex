@@ -34,7 +34,6 @@ defmodule AttestoClient.TokenSet do
   """
 
   alias Attesto.Thumbprint
-  alias AttestoClient.Builder
   alias AttestoClient.DPoP
 
   @enforce_keys [:access_token, :token_type]
@@ -121,7 +120,7 @@ defmodule AttestoClient.TokenSet do
   def dpop_thumbprint(opts) do
     case Keyword.get(opts, :dpop) do
       nil -> {:ok, nil}
-      key -> signing_thumbprint(key)
+      key -> signing_thumbprint(key, opts)
     end
   end
 
@@ -145,12 +144,14 @@ defmodule AttestoClient.TokenSet do
 
   def dpop?(_invalid), do: false
 
-  defp signing_thumbprint(key) do
+  defp signing_thumbprint(key, opts) do
     # Prove that the key can sign before discovery or token HTTP. This local
     # probe is never transmitted or reused as a protocol proof.
-    with {:ok, jwk} <- Builder.normalize_key(key),
-         {:ok, _proof} <- DPoP.proof(jwk, "POST", "https://dpop-validation.invalid"),
-         {:ok, jkt} <- jwk |> Builder.public_jwk() |> Thumbprint.of_jwk() do
+    proof_opts = Keyword.take(opts, [:alg, :post_quantum])
+
+    with {:ok, _proof} <-
+           DPoP.proof(key, "POST", "https://dpop-validation.invalid", proof_opts),
+         {:ok, jkt} <- Thumbprint.of_jwk(key) do
       {:ok, jkt}
     else
       _invalid -> {:error, :invalid_dpop_key}

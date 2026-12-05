@@ -30,7 +30,8 @@ defmodule AttestoClient do
       including the RFC 9728 `resource_metadata` pointer and Bearer scopes.
     * `AttestoClient.MCPAuthorization` - coordinate MCP protected-resource and
       issuer discovery, registration, authorization, refresh, scope step-up,
-      migration, and Bearer presentation over the generic OAuth primitives.
+      migration, and Bearer or DPoP presentation over the generic OAuth
+      primitives.
     * `AttestoClient.DynamicClientRegistration` - send and validate minimal
       RFC 7591 client registration requests.
     * `AttestoClient.ResourceServer` - verify RFC 9068 JWT access tokens from a
@@ -49,8 +50,9 @@ defmodule AttestoClient do
   The lifecycle helpers retain only short-lived protocol transactions and
   in-flight refresh calls. They do not make authorization decisions, create
   sessions, or choose token/session retention policy; those remain with the
-  host application. DPoP-bound requests are
-  [`req_dpop`](https://hex.pm/packages/req_dpop)'s job.
+  host application. `MCPAuthorization` builds MCP resource DPoP proofs;
+  [`req_dpop`](https://hex.pm/packages/req_dpop) remains the general Req plugin
+  for arbitrary DPoP-bound requests.
 
   ## Assurance
 

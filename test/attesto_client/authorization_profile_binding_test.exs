@@ -377,6 +377,37 @@ defmodule AttestoClient.AuthorizationProfileBindingTest do
     refute_receive :http
   end
 
+  if not Attesto.MLDSA.supported?("ML-DSA-44") do
+    @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+  end
+
+  @tag :post_quantum
+  test "HAIP keeps its DPoP policy classical" do
+    case Attesto.MLDSA.generate_key("ML-DSA-44") do
+      {:ok, key} ->
+        plug = fn _conn -> flunk("post-quantum HAIP must fail before HTTP") end
+        client_key = JOSE.JWK.generate_key({:ec, "P-256"})
+
+        assert {:error, :invalid_profile_dpop_key} =
+                 AuthorizationCode.start(
+                   store(),
+                   options(
+                     haip: true,
+                     client_auth: {:private_key_jwt, client_key},
+                     dpop: key,
+                     post_quantum: true,
+                     req_options: [plug: plug]
+                   )
+                 )
+
+      {:error, :unsupported} ->
+        refute Attesto.MLDSA.supported?("ML-DSA-44")
+
+      {:error, reason} ->
+        flunk("capable ML-DSA runtime could not generate a fixture: #{inspect(reason)}")
+    end
+  end
+
   test "FAPI accepts and uses PS256 declared by an RSA DPoP key" do
     owner = self()
     rsa_key = JOSE.JWK.generate_key({:rsa, 2048})

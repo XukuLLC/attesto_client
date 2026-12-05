@@ -58,7 +58,7 @@ defmodule AttestoClient.Token do
   `:scopes` is a list of scope tokens (default `[]`); `:resource` is an
   absolute resource URI or list of URIs. Invalid values return
   `:invalid_scopes` or `:invalid_target`. `:dpop`, `:dpop_nonce`, `:alg`,
-  `:kid`, `:now`, `:outbound`, `:req_options`, and
+  `:kid`, `:now`, opt-in `:post_quantum`, `:outbound`, `:req_options`, and
   `:timeout` have the same meanings as for the other token requests. A
   `:profile` applies its client-authentication and DPoP requirements too.
   Response bodies have the same fixed 2,000,000-byte limit as other grants.
@@ -127,7 +127,8 @@ defmodule AttestoClient.Token do
   be omitted only with `client_auth: :none`, as permitted for anonymous
   pre-authorized-code flows; authenticated methods still require it.
   `:client_auth` and `:req_options` otherwise behave as for `refresh/4`.
-  `:alg`, `:kid`, and `:now` configure DPoP proofs when `:dpop` is supplied. Pass
+  `:alg`, `:kid`, and `:now` configure DPoP proofs when `:dpop` is supplied;
+  RFC 9964 ML-DSA additionally requires `post_quantum: true`. Pass
   `:tx_code` when the offer's grant carried a `tx_code` object, i.e. the end
   user must key in the transaction code the issuer displayed out of band.
 

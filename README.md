@@ -24,7 +24,7 @@ and OpenID Connect wire artifacts an Elixir client needs: `private_key_jwt`,
 signed authorization request objects (JAR), strict ID Token verification, JARM,
 ID-JAG/EMA assertions, signed introspection and UserInfo, and discovery/JWKS.
 It also coordinates MCP authorization discovery, registration, scope
-escalation, authorization-server migration, and Bearer token use without
+escalation, authorization-server migration, and Bearer or DPoP token use without
 coupling those policies to an MCP transport implementation.
 
 Use it when you are writing a relying party or OAuth client that needs secure
@@ -79,13 +79,16 @@ the tool for DPoP-binding arbitrary outgoing requests.
 
 ## Post-quantum deployment
 
-This package inherits registered signing support and algorithm policy from
-`attesto`. Keep FAPI and HAIP profile allowlists unchanged; enable RFC 9964
-ML-DSA only for peer relationships that explicitly support it. Prefer a patched
-OTP 29 runtime with RFC 10024 hybrid TLS, and use RSA-3072 with PS256 as a
-current FAPI-compatible migration step. Wallet response encryption remains on
-its standardized ECDH-ES/P-256 path; this package does not introduce a private
-ML-KEM JWE encoding. See the core
+RFC 9964 ML-DSA is available for generic and MCP DPoP proof generation only
+with an explicit `post_quantum: true` option. MCP authorization also checks
+matching authorization-server and protected-resource metadata when those peers
+publish algorithm lists. Generic ID Token, JARM, UserInfo, and signed-
+introspection verification remains on the package's classical algorithm
+policy; FAPI and HAIP remain classical. Prefer a
+patched OTP 29 runtime with RFC 10024 hybrid TLS, and use RSA-3072 with PS256 as
+a current FAPI-compatible migration step. Wallet response encryption remains
+on its standardized ECDH-ES/P-256 path; this package does not introduce a
+private ML-KEM JWE encoding. See the core
 [post-quantum deployment guide](https://github.com/XukuLLC/attesto/blob/main/guides/post_quantum.md).
 
 ## What it provides
@@ -110,11 +113,12 @@ ML-KEM JWE encoding. See the core
   JWKS (RFC 8414 / OpenID Connect Discovery 1.0), and find the authorization
   server for a protected resource from its RFC 9728 metadata.
 - `AttestoClient.WWWAuthenticate` — read `WWW-Authenticate` challenges,
-  including the RFC 9728 `resource_metadata` pointer and Bearer scopes.
+  including RFC 9728 `resource_metadata` pointers.
 - `AttestoClient.MCPAuthorization` — discover and validate an MCP protected
   resource and authorization server, select or create an issuer-bound client
-  registration, run code + S256 PKCE and refresh, build the Bearer header, and
-  apply bounded insufficient-scope retries.
+  registration, run code + S256 PKCE and refresh, honor an RFC 9728
+  `dpop_bound_access_tokens_required` policy, build Bearer or DPoP request
+  headers, and apply bounded insufficient-scope retries.
 - `AttestoClient.DynamicClientRegistration` — send and validate a minimal RFC
   7591 registration request. Protocol-specific policy decides whether to use
   it and which metadata to register.
@@ -232,11 +236,11 @@ When `ATTESTO_CLIENT_PYTHON` is unset the harness falls back to `python3` on the
 
 A stable `2.x` release: the public API follows [semantic versioning](https://semver.org/) —
 minor and patch releases are backward-compatible, and breaking changes wait for
-a new major version. Pin to `~> 2.26`.
+a new major version. Pin to `~> 2.27`.
 
 ## Requirements
 
-AttestoClient requires Elixir 1.18 or later, Attesto `>= 2.32.0 and < 3.0.0`,
+AttestoClient requires Elixir 1.18 or later, Attesto `>= 2.37.0 and < 3.0.0`,
 and JOSE 1.11.13 or later within the JOSE 1.x line.
 The JOSE range keeps the patched
 security floor while allowing native OTP SHA-3 and Ed448 improvements in later
