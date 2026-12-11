@@ -16,6 +16,7 @@ defmodule AttestoClient.TokenIDTokenAlgorithmTest do
       access_token: "access",
       token_type: "Bearer",
       refresh_token: "refresh",
+      issuer: @issuer,
       id_token_alg: alg
     }
   end

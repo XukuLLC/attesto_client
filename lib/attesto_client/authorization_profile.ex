@@ -100,8 +100,17 @@ defmodule AttestoClient.AuthorizationProfile do
 
   def bind(_invalid, _client_id, _issuer, _opts), do: {:error, :invalid_profile}
 
-  @spec check(atom(), map() | nil, String.t(), String.t(), keyword()) :: :ok | {:error, atom()}
-  def check(:generic, _binding, _client_id, _issuer, _opts), do: :ok
+  @spec check(atom(), map() | nil, String.t() | nil, String.t() | nil, keyword()) ::
+          :ok | {:error, atom()}
+  # A generic token set saved before its issuer was recorded (callback token
+  # sets before 2.7.0, `AuthorizationCode.exchange/2` before this release, or
+  # `client_credentials/1` and pre-authorized-code grants obtained without
+  # `:issuer`) carries none. Such a set refreshes once against the `:issuer`
+  # the caller passes, which is the trust that applied before; the refreshed
+  # set records that issuer, so every later refresh is checked. HAIP and FAPI
+  # token sets always carried an issuer and stay strict.
+  def check(:generic, _binding, _client_id, issuer, _opts) when issuer in [nil, ""], do: :ok
+  def check(:generic, _binding, _client_id, issuer, opts), do: check_issuer(issuer, opts)
 
   def check(profile, binding, client_id, issuer, opts) do
     with {:ok, presented} <- bind(profile, client_id, issuer, opts) do
@@ -111,11 +120,23 @@ defmodule AttestoClient.AuthorizationProfile do
     end
   end
 
+  # Compare the retained issuer with `:issuer` in `opts` (RFC 6749 §10.4).
+  # Shared by `:generic` and the HAIP/FAPI identity check so a refresh token
+  # is sent only to the authorization server that issued it. For HAIP and FAPI
+  # token sets an absent retained issuer is refused; generic token sets bind it
+  # on first refresh (see `check(:generic, ...)`).
+  defp check_issuer(issuer, opts) when is_binary(issuer) and issuer != "" and is_list(opts) do
+    if Keyword.get(opts, :issuer, issuer) == issuer,
+      do: :ok,
+      else: {:error, :client_auth_mismatch}
+  end
+
+  defp check_issuer(_absent, _opts), do: {:error, :client_auth_mismatch}
+
   defp fixed_identity(opts, client_id, issuer) do
-    if Keyword.get(opts, :client_id, client_id) == client_id and
-         Keyword.get(opts, :issuer, issuer) == issuer,
-       do: :ok,
-       else: {:error, :client_auth_mismatch}
+    if Keyword.get(opts, :client_id, client_id) == client_id,
+      do: check_issuer(issuer, opts),
+      else: {:error, :client_auth_mismatch}
   end
 
   defp bind_auth(auth, _profile, _client_id, _issuer) when auth in [:none, nil],

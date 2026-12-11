@@ -378,7 +378,7 @@ defmodule AttestoClient.AuthorizationProfileBindingTest do
   end
 
   if not Attesto.MLDSA.supported?("ML-DSA-44") do
-    @tag skip: "ML-DSA-44 requires OTP 29 with OpenSSL 3.5 or later"
+    @tag skip: "ML-DSA-44 requires OTP 28.5 or later linked to OpenSSL 3.5 or later"
   end
 
   @tag :post_quantum

@@ -179,7 +179,7 @@ defmodule AttestoClient.OperationDeliveryTest do
           )
         else
           coordinator = start_supervised!(RefreshCoordinator)
-          Token.refresh(coordinator, :record, tokens(), opts)
+          Token.refresh(coordinator, :record, tokens(url), opts)
         end
 
       assert {:error, :invalid_signature} = result
@@ -369,7 +369,7 @@ defmodule AttestoClient.OperationDeliveryTest do
 
     {:ok, bound} =
       TokenSet.bind_dpop(
-        %{tokens() | token_type: "DPoP"},
+        %{tokens(url) | token_type: "DPoP"},
         Attesto.DPoP.compute_jkt(Keyword.fetch!(opts, :dpop))
       )
 
@@ -386,7 +386,14 @@ defmodule AttestoClient.OperationDeliveryTest do
     )
   end
 
-  defp tokens, do: %TokenSet{access_token: "old", token_type: "Bearer", refresh_token: "refresh"}
+  defp tokens(issuer),
+    do: %TokenSet{
+      access_token: "old",
+      token_type: "Bearer",
+      refresh_token: "refresh",
+      issuer: issuer
+    }
+
   defp key, do: JOSE.JWK.generate_key({:ec, "P-256"})
 
   defp public_key(key, kid),

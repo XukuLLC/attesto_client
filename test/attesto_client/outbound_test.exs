@@ -470,7 +470,12 @@ defmodule AttestoClient.OutboundTest do
         req_options: [plug: plug]
       ]
 
-      tokens = %TokenSet{access_token: "old", token_type: "Bearer", refresh_token: "refresh"}
+      tokens = %TokenSet{
+        access_token: "old",
+        token_type: "Bearer",
+        refresh_token: "refresh",
+        issuer: @loopback_issuer
+      }
 
       assert {:error, :invalid_issuer} = Token.refresh(coordinator, "k1", tokens, refresh)
 

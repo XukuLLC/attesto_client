@@ -4,6 +4,60 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.0] - 2026-12-10
+
+Requires `attesto >= 2.39.0 and < 3.0.0`.
+
+### Behavior change
+
+- `AttestoClient.Token.refresh/4` now compares `tokens.issuer` against the
+  `:issuer` option for generic-profile token sets through the same check used
+  for HAIP and FAPI token sets (RFC 6749 §10.4).
+  - Before: generic-profile refresh skipped the retained-issuer check, sending
+    a refresh token to whatever `:token_endpoint` and `:issuer` the caller
+    passed, and accepted token sets whose `:issuer` was `nil` or `""`.
+  - After: a `tokens.issuer` that differs from `:issuer` returns
+    `{:error, :client_auth_mismatch}` before any network request.
+    `AttestoClient.AuthorizationCode.exchange/2` now retains `:issuer` and
+    `:client_id` on its returned `AttestoClient.TokenSet` alongside
+    `callback/3` and `Token.refresh/4`. A generic token set with no retained
+    issuer (saved before 2.7.0 or by `exchange/2` before this release, or
+    obtained from `client_credentials/1` or `exchange_pre_authorized_code/2`
+    without `:issuer`) still refreshes: the first refresh after upgrading uses
+    the `:issuer` the caller passes, as before, and records it, so every later
+    refresh is checked. No stored token set has to be migrated. HAIP and FAPI
+    token sets are unchanged (an absent issuer was and is refused).
+- `AttestoClient.Wallet.Presentation.submit/3` (and `present/3`) now validates
+  any `redirect_uri` returned in the verifier's `direct_post` JSON response
+  (OpenID4VP 1.0 §8.2, RFC 3986 §3.1).
+  - Before: `submit/3` returned the verifier's decoded JSON map unchanged,
+    including any `redirect_uri` regardless of scheme or URI syntax.
+  - After: a returned `redirect_uri` must be a valid `https` URI (no userinfo
+    or fragment) by default; `http`, `javascript`, `data`, `file`, `vbscript`,
+    relative paths, malformed URIs, and non-string values return
+    `{:error, :invalid_redirect_uri}`. For app-to-app flows (RFC 8252 §7.1),
+    callers may pass `allowed_redirect_schemes: [...]` to allow additional
+    RFC 3986 §3.1 schemes; `javascript`, `data`, `vbscript`, and `file` are
+    always refused, and an invalid option returns
+    `{:error, :invalid_redirect_schemes}` before any network request.
+
+### Documentation
+
+- Clarify the 2.27.0 security note on MCP request headers: request-URL binding
+  applies only to `AttestoClient.MCPAuthorization.authorization_headers/5`.
+  `AttestoClient.MCPAuthorization.authorization_header/2` checks that the token
+  set is bound to the context's issuer and protected resource, and does not
+  take or verify a request URL.
+- Update the ML-DSA-44 test skip messages to state that RFC 9964 ML-DSA works
+  on OTP 28.5 or later linked to OpenSSL 3.5 or later, rather than only OTP 29.
+
+### Security
+
+- Raise the documented Erlang/OTP runtime floor and CI pins to OTP 27.3.4.21,
+  28.5.0.10, and 29.2 for the December 2026 `public_key`, `ssl`, and `inet_drv`
+  security fixes (CVE-2026-129343, CVE-2026-130425, CVE-2026-123639,
+  CVE-2026-128875, and CVE-2026-133565).
+
 ## [2.28.0] - 2026-12-05
 
 Requires `attesto >= 2.37.0 and < 3.0.0`.

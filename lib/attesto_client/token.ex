@@ -179,6 +179,18 @@ defmodule AttestoClient.Token do
   the request so an ID Token returned with a rotated refresh token can always
   be verified rather than losing the rotation result after the response.
 
+  `tokens.issuer` is compared exactly against `:issuer` before any network
+  request, including on generic-profile token sets, so a refresh token is not
+  sent to a different authorization server (RFC 6749 §10.4). A mismatch returns
+  `{:error, :client_auth_mismatch}`. `AttestoClient.AuthorizationCode.callback/3`,
+  `AttestoClient.AuthorizationCode.exchange/2`, and `refresh/4` record `:issuer`
+  on the returned token set; `client_credentials/1` and
+  `exchange_pre_authorized_code/2` record it when `:issuer` is passed. A
+  generic-profile token set with no retained issuer (saved by an earlier version,
+  obtained without `:issuer`, or built by the application) refreshes once
+  against `:issuer` and the refreshed set records it, so later refreshes are
+  checked. HAIP and FAPI token sets with no retained issuer are refused.
+
   `:resource` names the protected resource(s) the new access token is for
   (RFC 8707 §2.2): one absolute URI without a fragment, or a list of them.
   Each is sent as a `resource` parameter on the refresh request. Omitted, the
@@ -551,7 +563,25 @@ defmodule AttestoClient.Token do
     end
   end
 
-  defp retained_profile(:generic, selected, _tokens, opts), do: profile_binding(selected, opts)
+  # A generic token set has no client-authentication binding to compare, so
+  # `AuthorizationProfile.check(:generic, ...)` runs the shared issuer check.
+  # A token set can still lack `:issuer`: `client_credentials/1` and
+  # `exchange_pre_authorized_code/2` record it only when `:issuer` is passed,
+  # and a token set stored before 2.7.0 or assembled by the application has
+  # none. Those refresh once against `:issuer`; `profile_binding/2` records it
+  # on the refreshed set, so the next refresh is checked.
+  defp retained_profile(:generic, selected, tokens, opts) do
+    with :ok <-
+           AuthorizationProfile.check(
+             :generic,
+             Map.get(tokens, :client_auth_binding),
+             Map.get(tokens, :client_id),
+             Map.get(tokens, :issuer),
+             opts
+           ) do
+      profile_binding(selected, opts)
+    end
+  end
 
   defp retained_profile(stored, _selected, tokens, opts) do
     with :ok <-

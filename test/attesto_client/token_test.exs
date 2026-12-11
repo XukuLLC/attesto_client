@@ -18,6 +18,7 @@ defmodule AttestoClient.TokenTest do
       access_token: "access-old",
       token_type: "Bearer",
       refresh_token: refresh,
+      issuer: @issuer,
       scope: scope,
       resources: resources
     }
@@ -797,7 +798,7 @@ defmodule AttestoClient.TokenTest do
         Token.refresh(
           coordinator,
           :shared,
-          tokens(),
+          %{tokens() | issuer: "https://other-issuer.example"},
           Keyword.put(opts, :issuer, "https://other-issuer.example")
         )
       end)

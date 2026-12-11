@@ -98,9 +98,13 @@ For example, `vp_token["pid"]` is `[presentation]`, and the verified result from
 
 For a consent preview or a transport you own, call `build_response/3` instead
 of `submit/3`. It returns the form body without network access. Do not log the
-plaintext credentials or response body. If a successful response supplies a
-`redirect_uri`, open it in the user's browser according to application policy;
-do not fetch it from your backend.
+plaintext credentials or response body. When a verifier's `direct_post`
+response includes `redirect_uri`, `submit/3` accepts only valid `https` URIs by
+default and returns `{:error, :invalid_redirect_uri}` otherwise; pass
+`allowed_redirect_schemes: [...]` for same-device app-to-app flows. Open an
+accepted `redirect_uri` in the user's browser or platform app-link handler
+according to application policy; do not fetch it from your backend or pass it
+to a shell command.
 
 ## 2. Receive a credential offer and request issuance
 

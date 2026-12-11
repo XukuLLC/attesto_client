@@ -17,10 +17,14 @@ defmodule AttestoClient.TokenSet do
   with the tokens and retain the corresponding private key for refresh. Older
   token sets may omit it; their original key cannot be verified retrospectively.
 
-  Profile flows also retain `:profile`, `:client_auth_binding`, `:client_id`
-  and `:issuer` locally. Persist these fields for authenticated refresh and
-  pass the complete token set to HAIP credential issuance. They never come
-  from server JSON, and the authentication binding contains no private key.
+  `:client_id` and `:issuer` are retained locally from the authorization
+  request or token call; profile flows also retain `:profile` and
+  `:client_auth_binding`. Persist `:issuer` with every refreshable token set
+  (and the profile fields for HAIP/FAPI refresh and HAIP credential issuance).
+  `AttestoClient.Token.refresh/4` refuses a token set whose retained `:issuer`
+  differs from the `:issuer` option; a generic token set with none records the
+  `:issuer` of its first refresh. These fields never come from
+  server JSON, and the authentication binding contains no private key.
 
   `:id_token_alg` retains the locally selected ID Token verification algorithm
   from authorization or refresh. Persist it with the token set so refresh uses

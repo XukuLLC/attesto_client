@@ -16,6 +16,7 @@ defmodule AttestoClient.TokenDPoPRefreshTest do
       access_token: "old-access",
       token_type: "dPoP",
       refresh_token: "old-refresh",
+      issuer: @issuer,
       scope: "credential"
     }
   end

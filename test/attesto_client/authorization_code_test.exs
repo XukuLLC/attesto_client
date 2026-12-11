@@ -991,6 +991,8 @@ defmodule AttestoClient.AuthorizationCodeTest do
               %AttestoClient.TokenSet{
                 access_token: "access-1",
                 refresh_token: "refresh-1",
+                client_id: @client_id,
+                issuer: @issuer,
                 scope: "read write",
                 resources: ["https://rs.example/api"]
               }} =

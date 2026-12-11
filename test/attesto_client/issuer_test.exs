@@ -447,7 +447,8 @@ defmodule AttestoClient.IssuerTest do
       tokens = %TokenSet{
         access_token: "access-old",
         token_type: "Bearer",
-        refresh_token: "refresh-old"
+        refresh_token: "refresh-old",
+        issuer: @issuer
       }
 
       opts = [
@@ -486,7 +487,8 @@ defmodule AttestoClient.IssuerTest do
       tokens = %TokenSet{
         access_token: "access-old",
         token_type: "Bearer",
-        refresh_token: "refresh-old"
+        refresh_token: "refresh-old",
+        issuer: @issuer
       }
 
       opts = [

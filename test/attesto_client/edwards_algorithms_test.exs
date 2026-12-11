@@ -162,7 +162,8 @@ defmodule AttestoClient.EdwardsAlgorithmsTest do
     tokens = %TokenSet{
       access_token: "old-access",
       token_type: "Bearer",
-      refresh_token: "old-refresh"
+      refresh_token: "old-refresh",
+      issuer: @issuer
     }
 
     assert {:ok, %RefreshResult{id_token_claims: %{"sub" => "subject-1"}}} =

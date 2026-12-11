@@ -126,6 +126,7 @@ defmodule AttestoClient.AuthorizationVerificationOptionsTest do
       access_token: "old",
       token_type: "Bearer",
       refresh_token: "refresh",
+      issuer: @issuer,
       id_token_alg: "ES256"
     }
   end

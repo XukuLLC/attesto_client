@@ -166,6 +166,7 @@ defmodule AttestoClient.Error do
     invalid_profile_dpop_key
     invalid_prompt
     invalid_protocol
+    invalid_redirect_schemes
     invalid_redirect_uri
     invalid_registration
     invalid_registration_response

@@ -27,14 +27,28 @@ reporting an issue.
 ## Runtime floor
 
 Every outbound TLS connection this package makes (discovery, JWKS, and the
-token, PAR, introspection, and revocation requests) rides Erlang/OTP `ssl`. Two 2026 OTP advisories
-let a TLS client skip server authentication: CVE-2026-55953 (TLS 1.2 and DTLS
-client accepts an unoffered anonymous cipher suite; fixed in OTP 27.3.4.15,
-28.5.0.4, 29.0.4) and CVE-2026-89422 (TLS 1.3 client skips server
+token, PAR, introspection, and revocation requests) rides Erlang/OTP `ssl`, and
+X.509 certificate-chain validation (`AttestoClient.Wallet.Presentation.CertificateTrust`,
+`AttestoClient.Wallet.PresentationRequest`, and HAIP credential trust via
+`Attesto.X509`) validates paths with `:public_key.pkix_path_validation`. Earlier
+2026 OTP advisories let a TLS client skip server authentication: CVE-2026-55953
+(TLS 1.2 and DTLS client accepts an unoffered anonymous cipher suite; fixed in
+OTP 27.3.4.15, 28.5.0.4, 29.0.4) and CVE-2026-89422 (TLS 1.3 client skips server
 authentication on an unsolicited `pre_shared_key` extension; fixed in OTP
-27.3.4.18, 28.5.0.7, 29.1.1). Run this package on OTP 27.3.4.19, 28.5.0.8, or
-29.1.2 or later, which also carry the October 2026 `ssl` and `inets` fixes.
-OTP 26 has received no security patches since OTP 29.0 shipped.
+27.3.4.18, 28.5.0.7, 29.1.1). December 2026 OTP advisories add further
+`public_key`, `ssl`, and `inet_drv` fixes: CVE-2026-129343 (`public_key`
+`pkix_path_validation` computes permitted name-constraint subtree intersections
+wrongly, affecting certificate-path validation and TLS verification),
+CVE-2026-130425 (`public_key` reads the outer unsigned `signatureAlgorithm`
+without comparing it against the signed field or issuer key for EdDSA, ML-DSA,
+and SLH-DSA issuers), CVE-2026-123639 (`ssl` performs quadratic signature
+verifications over unordered or extra peer certificates before a trust
+decision), CVE-2026-128875 (`inet_drv` TCP heap buffer overflow with
+`{read_ahead, false}` and `asn1`/`line`/`http` packet modes), and
+CVE-2026-133565 (`{packet, 4}` length wrap when `packet_size` is near
+`UINT_MAX`). Run this package on OTP 27.3.4.21, 28.5.0.10, or 29.2 or later,
+which carry the October and December 2026 fixes. OTP 26 has received no
+security patches since OTP 29.0 shipped and has no fix for CVE-2026-128875.
 
 ## Post-quantum deployment posture
 

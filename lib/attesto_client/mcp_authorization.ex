@@ -277,7 +277,9 @@ defmodule AttestoClient.MCPAuthorization do
   per-request proof and are deliberately rejected here; use
   `authorization_headers/5` for those. The token set must be
   retained for this context's exact issuer and sole MCP resource; this prevents
-  accidentally sending one server's token to another server.
+  accidentally sending one server's token to another server. This function does
+  not check a request URL; call `authorization_headers/5` to verify the request
+  URL against the context's protected resource.
   """
   @spec authorization_header(t(), TokenSet.t()) ::
           {:ok, {String.t(), String.t()}}

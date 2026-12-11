@@ -709,7 +709,14 @@ defmodule AttestoClient.AuthorizationCode do
            ),
          {:ok, tokens} <- TokenSet.from_response(response, nil, requested_scope) do
       with {:ok, tokens} <- TokenSet.bind_dpop(tokens, dpop_jkt),
-           do: {:ok, %{tokens | resources: resources}}
+           do:
+             {:ok,
+              %{
+                tokens
+                | client_id: grant.client_id,
+                  issuer: grant.issuer,
+                  resources: resources
+              }}
     end
   end
 

@@ -2,7 +2,7 @@ defmodule AttestoClient.MixProject do
   @moduledoc false
   use Mix.Project
 
-  @version "2.28.0"
+  @version "2.29.0"
   @url "https://github.com/XukuLLC/attesto_client"
   @maintainers ["Neil Berkman"]
 
@@ -78,7 +78,7 @@ defmodule AttestoClient.MixProject do
          not Enum.any?(System.argv(), &(&1 in ["hex.build", "hex.publish"])) do
       {:attesto, path: "../attesto"}
     else
-      {:attesto, ">= 2.37.0 and < 3.0.0"}
+      {:attesto, ">= 2.39.0 and < 3.0.0"}
     end
   end
 

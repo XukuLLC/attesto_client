@@ -26,8 +26,13 @@ defmodule AttestoClient.Wallet.Presentation do
   it does not replace credential signature verification during issuance.
 
   The host owns consent, credential storage, issuer trust and browser navigation.
-  A successful response may contain `redirect_uri`; the host must open it in the
-  user's browser, rather than fetch it as a back-channel HTTP request.
+  A successful `direct_post` response may contain `redirect_uri` (OpenID4VP 1.0
+  §8.2). `submit/3` checks that a returned `redirect_uri` is an `https` URI
+  without userinfo or a fragment unless `:allowed_redirect_schemes` lists
+  additional schemes for app-to-app flows, and returns
+  `{:error, :invalid_redirect_uri}` otherwise. The host must open an accepted
+  `redirect_uri` in the user's browser or platform app-link handler rather than
+  fetching it as a back-channel HTTP request or passing it to a shell command.
   """
 
   alias Attesto.{JWS, Thumbprint}
@@ -36,6 +41,8 @@ defmodule AttestoClient.Wallet.Presentation do
   alias AttestoClient.Wallet.Presentation.{DCQL, Disclosures, Encryption, Formats, Mdoc}
 
   @max_response_bytes 1_048_576
+  @forbidden_redirect_schemes ~w(javascript data vbscript file)
+  @scheme_regex ~r/\A[A-Za-z][A-Za-z0-9+.-]*\z/
 
   @type opt ::
           {:selection, map()}
@@ -43,6 +50,7 @@ defmodule AttestoClient.Wallet.Presentation do
           | {:alg, String.t()}
           | {:kid, String.t()}
           | {:now, integer()}
+          | {:allowed_redirect_schemes, [String.t()]}
           | {:req_options, keyword()}
           | {:timeout, pos_integer()}
 
@@ -55,10 +63,14 @@ defmodule AttestoClient.Wallet.Presentation do
   The response goes to the verifier's `response_uri`. `:outbound` is refused with `{:error, :outbound_not_supported}`: the address
   comes from another party, so it gets no exception to the HTTPS and
   public-address rules (see `AttestoClient.Outbound`).
+
+  A `redirect_uri` returned in the verifier's response is validated by the same
+  rules as `submit/3`; pass `:allowed_redirect_schemes` for app-to-app flows.
   """
   def present(%PresentationRequest{} = request, held, opts \\ [])
       when is_list(held) and is_list(opts) do
     with :ok <- AttestoClient.Outbound.refuse(opts),
+         {:ok, _schemes} <- allowed_redirect_schemes(opts),
          :ok <- Formats.validate(request.client_metadata),
          {:ok, selection} <- selection(request, held, opts),
          {:ok, vp_token} <- build_vp_token(selection, request, opts) do
@@ -105,12 +117,24 @@ defmodule AttestoClient.Wallet.Presentation do
   The response goes to the verifier's `response_uri`. `:outbound` is refused with `{:error, :outbound_not_supported}`: the address
   comes from another party, so it gets no exception to the HTTPS and
   public-address rules (see `AttestoClient.Outbound`).
+
+  When the verifier's JSON response includes `"redirect_uri"`, it must be a
+  valid `https` URI (no userinfo or fragment); otherwise `submit/3` returns
+  `{:error, :invalid_redirect_uri}`. For same-device app-to-app flows, pass
+  `:allowed_redirect_schemes` with a list of additional RFC 3986 §3.1 scheme
+  names (case-insensitive), such as `["com.example.app"]`. `javascript`,
+  `data`, `vbscript`, and `file` are always refused. An invalid
+  `:allowed_redirect_schemes` option returns
+  `{:error, :invalid_redirect_schemes}` before any network request.
   """
   def submit(%PresentationRequest{} = request, vp_token, opts \\ [])
       when is_map(vp_token) and is_list(opts) do
     with :ok <- AttestoClient.Outbound.refuse(opts),
-         {:ok, form} <- build_response(request, vp_token, opts) do
-      OAuthHTTP.post_form_open(request.response_uri, form, opts)
+         {:ok, schemes} <- allowed_redirect_schemes(opts),
+         {:ok, form} <- build_response(request, vp_token, opts),
+         {:ok, response} <- OAuthHTTP.post_form_open(request.response_uri, form, opts),
+         :ok <- validate_redirect_uri(response, schemes) do
+      {:ok, response}
     end
   end
 
@@ -269,4 +293,85 @@ defmodule AttestoClient.Wallet.Presentation do
 
   defp build_credential(_held, _request, _key, _paths, _encryption, _opts),
     do: {:error, :unsupported_format}
+
+  defp allowed_redirect_schemes(opts) do
+    case Keyword.get(opts, :allowed_redirect_schemes, []) do
+      nil ->
+        {:ok, []}
+
+      schemes when is_list(schemes) ->
+        if Enum.all?(schemes, &valid_allowed_scheme?/1) do
+          {:ok, schemes |> Enum.map(&String.downcase/1) |> Enum.uniq()}
+        else
+          {:error, :invalid_redirect_schemes}
+        end
+
+      _invalid ->
+        {:error, :invalid_redirect_schemes}
+    end
+  end
+
+  defp valid_allowed_scheme?(scheme) when is_binary(scheme) do
+    Regex.match?(@scheme_regex, scheme) and
+      String.downcase(scheme) not in @forbidden_redirect_schemes
+  end
+
+  defp valid_allowed_scheme?(_invalid), do: false
+
+  defp validate_redirect_uri(response, allowed_schemes) when is_map(response) do
+    case Map.fetch(response, "redirect_uri") do
+      :error ->
+        :ok
+
+      {:ok, value} ->
+        if valid_redirect_uri?(value, allowed_schemes),
+          do: :ok,
+          else: {:error, :invalid_redirect_uri}
+    end
+  end
+
+  defp valid_redirect_uri?(value, allowed_schemes) when is_binary(value) and value != "" do
+    cond do
+      Attesto.URI.https_identifier?(value) ->
+        true
+
+      allowed_schemes == [] ->
+        false
+
+      true ->
+        valid_allowed_redirect_uri?(value, allowed_schemes)
+    end
+  end
+
+  defp valid_redirect_uri?(_value, _allowed_schemes), do: false
+
+  defp valid_allowed_redirect_uri?(value, allowed_schemes) do
+    with true <- String.valid?(value),
+         true <- Attesto.URI.valid_percent_encoding?(value),
+         {:ok, %URI{scheme: scheme, userinfo: nil, fragment: nil} = uri}
+         when is_binary(scheme) <- URI.new(value),
+         scheme = String.downcase(scheme),
+         true <- scheme in allowed_schemes do
+      case scheme do
+        "https" ->
+          false
+
+        "http" ->
+          Attesto.URI.https_identifier?(value, allow_http: true)
+
+        _custom ->
+          valid_custom_scheme_target?(value, uri)
+      end
+    else
+      _invalid -> false
+    end
+  end
+
+  defp valid_custom_scheme_target?(value, %URI{host: host, port: port}) when is_binary(host) do
+    Attesto.URI.valid_host?(host) and Attesto.URI.valid_port?(value, port)
+  end
+
+  defp valid_custom_scheme_target?(_value, %URI{host: nil, path: path}) do
+    is_binary(path) and path != ""
+  end
 end

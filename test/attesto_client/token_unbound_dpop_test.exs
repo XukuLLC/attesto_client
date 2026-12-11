@@ -26,7 +26,13 @@ defmodule AttestoClient.TokenUnboundDPoPTest do
                )
 
       coordinator = start_supervised!(RefreshCoordinator, id: make_ref())
-      previous = %TokenSet{access_token: "old", token_type: "Bearer", refresh_token: "refresh"}
+
+      previous = %TokenSet{
+        access_token: "old",
+        token_type: "Bearer",
+        refresh_token: "refresh",
+        issuer: "https://issuer.example"
+      }
 
       assert {:error, :missing_dpop_key} =
                Token.refresh(coordinator, make_ref(), previous,
