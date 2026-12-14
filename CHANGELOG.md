@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Security
+
+- Requires `mint >= 1.12.0 and < 2.0.0` (was `>= 1.10.2`). Mint 1.12.0 fixes
+  EEF-CVE-2026-144982, where a trust store holding a server's own end-entity
+  certificate let the holder of that certificate's key pass for any hostname,
+  and five client resource-exhaustion advisories (EEF-CVE-2026-134902, -140329,
+  -142018, -143856, -144881).
+- Requires optional `plug >= 1.20.6 and < 2.0.0` (was `>= 1.20.4`) for the Plug
+  1.20.5 query, JSON and multipart parser limits (CVE-2026-130409,
+  CVE-2026-135639).
+
+### Behavior change
+
+- With Mint 1.12.0, a trust store passed in Req `:connect_options` that holds
+  only an end-entity certificate that is not self-signed no longer authenticates
+  that server: the TLS handshake fails with `unknown_ca` (before: Mint accepted
+  that server for any hostname; after: pin the issuing CA or a self-signed
+  certificate).
+
 ## [2.29.0] - 2026-12-10
 
 Requires `attesto >= 2.39.0 and < 3.0.0`.

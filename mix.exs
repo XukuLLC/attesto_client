@@ -50,10 +50,10 @@ defmodule AttestoClient.MixProject do
       # Discovery-metadata / JWKS fetching over HTTP (the family's HTTP client,
       # as in req_dpop).
       {:req, ">= 0.6.1 and < 1.0.0"},
-      {:mint, ">= 1.10.2 and < 2.0.0"},
+      {:mint, ">= 1.12.0 and < 2.0.0"},
 
       # Optional Plug integration for inbound resource-server verification.
-      {:plug, ">= 1.20.4 and < 2.0.0", optional: true},
+      {:plug, ">= 1.20.6 and < 2.0.0", optional: true},
       # Optional: ISO 18013-5 mdoc / mso_mdoc credential verification
       # (AttestoClient.Wallet with `format: "mso_mdoc"`), mirroring attesto's
       # own optional :cbor dependency. Consumers of AttestoClient.Wallet that
