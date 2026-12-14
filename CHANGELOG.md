@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [2.29.1] - 2026-12-14
 
 ### Security
 
@@ -19,11 +19,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Behavior change
 
-- With Mint 1.12.0, a trust store passed in Req `:connect_options` that holds
-  only an end-entity certificate that is not self-signed no longer authenticates
-  that server: the TLS handshake fails with `unknown_ca` (before: Mint accepted
-  that server for any hostname; after: pin the issuing CA or a self-signed
-  certificate).
+- Check the trust store in Req's `:connect_options`
+  before upgrading. If it contains only a server certificate signed by a
+  separate CA, Mint 1.12.0 rejects the connection with `unknown_ca`. Trust
+  the issuing CA instead. The default OS trust store needs no change.
 
 ## [2.29.0] - 2026-12-10
 
