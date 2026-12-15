@@ -56,6 +56,18 @@ defmodule AttestoClient.UserInfoTest do
     )
   end
 
+  test "ignores unusable entries in a mixed verification JWKS" do
+    [good] = jwks()["keys"]
+    jwt = sign(claims())
+    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
+
+    keys = unusable ++ [good]
+    assert {:ok, _} = verify(jwt, jwks: %{"keys" => keys})
+
+    keys = unusable
+    assert {:error, :invalid_signature} = verify(jwt, jwks: %{"keys" => keys})
+  end
+
   describe "verify/2" do
     test "returns claims for a valid signed UserInfo response" do
       jwt = sign(claims())

@@ -58,6 +58,16 @@ defmodule AttestoClient.ResourceServerTest do
     assert requests(ctx.state) == ["/.well-known/openid-configuration", "/jwks"]
   end
 
+  test "verifies an access token against fetched JWKS with unusable entries", ctx do
+    Agent.update(ctx.state, fn state ->
+      [good] = state.jwks["keys"]
+      keys = AttestoClient.Test.MixedJWKS.unusable_keys(good) ++ [good]
+      %{state | jwks: %{"keys" => keys}}
+    end)
+
+    assert {:ok, _} = ResourceServer.verify(ctx.server, access_token(ctx.key), now: @now)
+  end
+
   test "warms explicitly and exposes readiness", ctx do
     refute ResourceServer.ready?(ctx.server)
     assert :ok = ResourceServer.warm(ctx.server)

@@ -784,9 +784,12 @@ defmodule AttestoClient.Wallet.PresentationTest do
     {holder, holder_public} = ec_keypair()
     uri = "https://status.example/list"
 
+    good = issuer_jwks_for(issuer_pem)
+    keys = AttestoClient.Test.MixedJWKS.unusable_keys(good) ++ [good]
+
     held =
       issue_held_sd_jwt(issuer_pem, holder_public, status: Attesto.StatusList.reference(uri, 0))
-      |> Map.put(:issuer_key, issuer_jwks_for(issuer_pem))
+      |> Map.put(:issuer_key, %{"keys" => keys})
       |> Map.update!(:claims, &Map.delete(&1, "status"))
 
     req = request()

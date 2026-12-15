@@ -164,6 +164,21 @@ defmodule AttestoClient.IssuerTest do
       assert length(requests(ctx.state)) == 4
     end
 
+    test "verifies an ID Token against fetched JWKS with unusable entries", ctx do
+      Agent.update(ctx.state, fn state ->
+        [good] = state.jwks["keys"]
+        keys = AttestoClient.Test.MixedJWKS.unusable_keys(good) ++ [good]
+        %{state | jwks: %{"keys" => keys}}
+      end)
+
+      assert {:ok, _} =
+               AttestoClient.IDToken.verify(id_token(ctx.key),
+                 issuer: {Issuer, ctx.issuer},
+                 client_id: @client_id,
+                 now: @now
+               )
+    end
+
     test "concurrent readers of an empty cache share one fetch", ctx do
       results =
         1..20

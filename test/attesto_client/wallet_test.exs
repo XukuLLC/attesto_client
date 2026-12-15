@@ -111,7 +111,10 @@ defmodule AttestoClient.WalletTest do
                  credential_endpoint: "#{@issuer}/credential",
                  client_id: @client_id,
                  format: "dc+sd-jwt",
-                 trusted: issuer_jwk,
+                 trusted: %{
+                   "keys" =>
+                     AttestoClient.Test.MixedJWKS.unusable_keys(issuer_jwk) ++ [issuer_jwk]
+                 },
                  req_options: [plug: sd_jwt_vc_plug(issuer_pem, self())]
                )
 
@@ -1007,7 +1010,9 @@ defmodule AttestoClient.WalletTest do
                  access_token: "already-have-one",
                  credential_endpoint: "#{@issuer}/credential",
                  format: "jwt_vc_json",
-                 trusted: trusted,
+                 trusted: %{
+                   "keys" => AttestoClient.Test.MixedJWKS.unusable_keys(trusted) ++ [trusted]
+                 },
                  req_options: [plug: plug]
                )
 

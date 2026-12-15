@@ -809,8 +809,10 @@ defmodule AttestoClient.Wallet do
   end
 
   defp verify_format(@jwt_vc_format, credential, key, opts) do
+    keys = AttestoClient.Verifier.usable_signature_jwks(key)
+
     with {:ok, %{claims: claims, cnf: cnf, iss: issuer}} <-
-           Attesto.JwtVc.verify(credential, key, verify_opts(opts)),
+           Attesto.JwtVc.verify(credential, keys, verify_opts(opts)),
          :ok <- check_credential_issuer(issuer, opts) do
       {:ok,
        %{format: @jwt_vc_format, credential: credential, claims: claims, holder_binding: cnf}}

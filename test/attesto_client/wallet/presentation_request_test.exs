@@ -58,6 +58,20 @@ defmodule AttestoClient.Wallet.PresentationRequestTest do
     jwt
   end
 
+  test "ignores unusable entries in a mixed verification JWKS" do
+    {key, good} = verifier_keypair()
+    jwt = build_request_jwt(key)
+    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
+
+    keys = unusable ++ [good]
+    assert {:ok, _} = PresentationRequest.verify(jwt, %{"keys" => keys}, verify_opts())
+
+    keys = unusable
+
+    assert {:error, :invalid_signature} =
+             PresentationRequest.verify(jwt, %{"keys" => keys}, verify_opts())
+  end
+
   describe "verify/3" do
     test "parses a valid signed OID4VP request object" do
       {rp_key, rp_public} = verifier_keypair()

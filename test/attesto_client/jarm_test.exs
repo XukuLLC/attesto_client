@@ -42,6 +42,19 @@ defmodule AttestoClient.JARMTest do
     )
   end
 
+  test "ignores unusable entries in a mixed verification JWKS" do
+    key = as_key()
+    good = public_jwk(key, %{})
+    jwt = sign(key, success_claims())
+    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
+
+    keys = unusable ++ [good]
+    assert {:ok, _} = verify(jwt, %{"keys" => keys})
+
+    keys = unusable
+    assert {:error, :invalid_signature} = verify(jwt, %{"keys" => keys})
+  end
+
   describe "verify/3 success" do
     test "verifies a valid response and returns the response parameters" do
       key = as_key()

@@ -94,6 +94,18 @@ defmodule AttestoClient.IDTokenTest do
     jwt
   end
 
+  test "ignores unusable entries in a mixed verification JWKS" do
+    good = public_jwk(Keystore.signing_pem(), %{"alg" => "RS256"})
+    jwt = sign(base_claims())
+    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
+
+    keys = unusable ++ [good]
+    assert {:ok, _} = verify(jwt, jwks: %{"keys" => keys})
+
+    keys = unusable
+    assert {:error, :invalid_signature} = verify(jwt, jwks: %{"keys" => keys})
+  end
+
   describe "verify/2 success" do
     test "verifies an ID token minted by attesto with nonce and hash claims" do
       access_token = "access-token-123"
