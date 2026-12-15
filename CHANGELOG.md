@@ -25,6 +25,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as a plain certificate, as the macOS System keychain can; 1.12.1 leaves such
   certificates out of the trust anchors.
 
+### Documentation
+
+- Document that opting into unsigned ID Tokens enables the `none` algorithm,
+  marked Deprecated in the IANA JOSE registry since 2026-11-16
+  (draft-ietf-jose-deprecate-none-rsa15-08).
+
 ## [2.29.1] - 2026-12-14
 
 ### Security

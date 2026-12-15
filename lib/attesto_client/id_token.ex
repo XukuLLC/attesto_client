@@ -101,6 +101,7 @@ defmodule AttestoClient.IDToken do
 
   ## Unsigned ID Tokens (`alg: "none"`)
 
+  The IANA JOSE registry has marked `none` Deprecated since 2026-11-16.
   By default an unsigned ID Token is rejected. OIDC Core §3.1.3.7 permits a
   client to skip signature validation only when the ID Token was received
   directly from the token endpoint over TLS **and** the client registered
