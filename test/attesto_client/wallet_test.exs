@@ -1,6 +1,7 @@
 defmodule AttestoClient.WalletTest do
   use ExUnit.Case, async: true
 
+  alias AttestoClient.Test.MixedJWKS
   alias AttestoClient.Wallet
   alias AttestoClient.Wallet.CredentialOffer
 
@@ -134,6 +135,30 @@ defmodule AttestoClient.WalletTest do
       assert request["credential_configuration_id"] == @configuration_id
       assert [proof_jwt] = request["proofs"]["jwt"]
       assert is_binary(proof_jwt)
+    end
+
+    test "checks mixed SD-JWT VC issuer keys" do
+      {issuer_pem, good} = issuer_keypair()
+      holder = holder_key()
+      keys = MixedJWKS.unusable_keys(good) ++ [good]
+
+      request = fn keys ->
+        Wallet.request_credential(offer(), holder,
+          access_token: @access_token,
+          nonce_endpoint: "#{@issuer}/nonce",
+          credential_endpoint: "#{@issuer}/credential",
+          client_id: @client_id,
+          format: "dc+sd-jwt",
+          trusted: %{"keys" => keys},
+          req_options: [plug: sd_jwt_vc_plug(issuer_pem, self())]
+        )
+      end
+
+      assert {:ok, %{credentials: [_]}} = request.(keys)
+
+      for entry <- [nil | MixedJWKS.malformed_maps(good)] do
+        assert {:ok, %{credentials: [_]}} = request.([entry | keys])
+      end
     end
 
     test "reuses a supplied access_token instead of exchanging the code" do
@@ -968,7 +993,7 @@ defmodule AttestoClient.WalletTest do
   end
 
   describe "request_credential/3 - jwt_vc_json format" do
-    test "verifies a jwt_vc_json credential returned by the issuer" do
+    test "checks mixed JWT VC issuer keys" do
       {issuer_pem, issuer_jwk} = issuer_keypair()
       # Attesto.JwtVc.issue/2 defaults its JWS `kid` header to the issuer key's
       # own thumbprint (Attesto.Key.kid/1); verification's candidate matching
@@ -1002,17 +1027,25 @@ defmodule AttestoClient.WalletTest do
         end
       end
 
-      assert {:ok, %{credentials: [held]}} =
-               Wallet.request_credential(offer(), key,
-                 access_token: "already-have-one",
-                 credential_endpoint: "#{@issuer}/credential",
-                 format: "jwt_vc_json",
-                 trusted: trusted,
-                 req_options: [plug: plug]
-               )
+      keys = MixedJWKS.unusable_keys(trusted) ++ [trusted]
 
+      request = fn keys ->
+        Wallet.request_credential(offer(), key,
+          access_token: "already-have-one",
+          credential_endpoint: "#{@issuer}/credential",
+          format: "jwt_vc_json",
+          trusted: %{"keys" => keys},
+          req_options: [plug: plug]
+        )
+      end
+
+      assert {:ok, %{credentials: [held]}} = request.(keys)
       assert held.format == "jwt_vc_json"
       assert held.claims == %{}
+
+      for entry <- [nil | MixedJWKS.malformed_maps(trusted)] do
+        assert {:error, :invalid_signature} = request.([entry | keys])
+      end
     end
 
     test "rejects a JWT VC issued under a different issuer identifier" do

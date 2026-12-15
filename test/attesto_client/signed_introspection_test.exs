@@ -2,7 +2,7 @@ defmodule AttestoClient.SignedIntrospectionTest do
   use ExUnit.Case, async: true
 
   alias AttestoClient.SignedIntrospection
-  alias AttestoClient.Test.JWT
+  alias AttestoClient.Test.{JWT, MixedJWKS}
 
   @issuer "https://op.example.com"
   @audience "rs-1"
@@ -60,6 +60,30 @@ defmodule AttestoClient.SignedIntrospectionTest do
       },
       overrides
     )
+  end
+
+  for source <- [:configured, :fetched] do
+    @source source
+    test "checks mixed #{source} verification keys" do
+      [good] = jwks()["keys"]
+      jwt = sign(claims())
+      unusable = MixedJWKS.unusable_keys(good)
+      keys = unusable ++ [good]
+      opts = [issuer: @issuer, audience: @audience, now: @now]
+
+      verify = fn keys ->
+        SignedIntrospection.verify(jwt, opts ++ MixedJWKS.options(@source, @issuer, keys))
+      end
+
+      assert {:ok, _} = verify.(keys)
+      assert {:error, :invalid_signature} = verify.(unusable)
+
+      for entry <- MixedJWKS.malformed_maps(good) do
+        assert {:ok, _} = verify.([entry | keys])
+      end
+
+      assert {:error, :invalid_jwks} = verify.([nil | keys])
+    end
   end
 
   describe "verify/2" do

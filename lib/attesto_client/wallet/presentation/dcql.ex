@@ -257,9 +257,18 @@ defmodule AttestoClient.Wallet.Presentation.DCQL do
   defp meta_matches?(held, query) do
     case get_in(query, ["meta", "vct_values"]) do
       nil -> true
-      values when is_list(values) and values != [] -> held.claims["vct"] in values
+      values when is_list(values) and values != [] -> vct_matches?(held.claims, values)
       _ -> false
     end
+  end
+
+  defp vct_matches?(claims, values) do
+    vct = claims["vct"]
+    aliases = claims["aka_vcts"]
+
+    vct in values or
+      (is_list(aliases) and aliases != [] and vct not in aliases and
+         Enum.all?(aliases, &is_binary/1) and Enum.any?(aliases, &(&1 in values)))
   end
 
   defp authority_matches?(held, query) do

@@ -2,6 +2,7 @@ defmodule AttestoClient.Wallet.PresentationRequestTest do
   use ExUnit.Case, async: true
 
   alias AttestoClient.RequestObject
+  alias AttestoClient.Test.MixedJWKS
   alias AttestoClient.Wallet.PresentationRequest
 
   @verifier_client_id "https://verifier.example.com"
@@ -56,6 +57,21 @@ defmodule AttestoClient.Wallet.PresentationRequestTest do
       )
 
     jwt
+  end
+
+  test "checks mixed registered verifier keys" do
+    {key, good} = verifier_keypair()
+    jwt = build_request_jwt(key)
+    unusable = MixedJWKS.unusable_keys(good)
+    keys = unusable ++ [good]
+    verify = fn keys -> PresentationRequest.verify(jwt, %{"keys" => keys}, verify_opts()) end
+
+    assert {:ok, _} = verify.(keys)
+    assert {:error, :invalid_signature} = verify.(unusable)
+
+    for entry <- [nil | MixedJWKS.malformed_maps(good)] do
+      assert {:error, :invalid_signature} = verify.([entry | keys])
+    end
   end
 
   describe "verify/3" do

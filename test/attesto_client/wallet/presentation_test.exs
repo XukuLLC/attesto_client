@@ -2,6 +2,7 @@ defmodule AttestoClient.Wallet.PresentationTest do
   use ExUnit.Case, async: true
 
   alias Attesto.{Mdoc, SdJwtVc, VpToken}
+  alias AttestoClient.Test.MixedJWKS
   alias AttestoClient.Wallet.Presentation
   alias AttestoClient.Wallet.Presentation.Mdoc, as: MdocPresentation
   alias AttestoClient.Wallet.PresentationRequest
@@ -784,9 +785,12 @@ defmodule AttestoClient.Wallet.PresentationTest do
     {holder, holder_public} = ec_keypair()
     uri = "https://status.example/list"
 
+    good = issuer_jwks_for(issuer_pem)
+    keys = MixedJWKS.unusable_keys(good) ++ [good]
+
     held =
       issue_held_sd_jwt(issuer_pem, holder_public, status: Attesto.StatusList.reference(uri, 0))
-      |> Map.put(:issuer_key, issuer_jwks_for(issuer_pem))
+      |> Map.put(:issuer_key, %{"keys" => keys})
       |> Map.update!(:claims, &Map.delete(&1, "status"))
 
     req = request()
@@ -811,18 +815,32 @@ defmodule AttestoClient.Wallet.PresentationTest do
         end
       end
 
-      result =
+      build = fn held ->
         Presentation.build_vp_token(%{"identity" => held}, req,
           holder_keys: %{"identity" => holder},
           now: @now,
           resolve_status: resolver
         )
+      end
+
+      result = build.(held)
 
       case state do
-        0 -> assert {:ok, _} = result
-        1 -> assert {:error, {"identity", :credential_revoked}} = result
-        :unreachable -> assert {:error, {"identity", :unreachable}} = result
-        :invalid -> assert {:error, {"identity", _}} = result
+        0 ->
+          assert {:ok, _} = result
+
+          for entry <- [nil | MixedJWKS.malformed_maps(good)] do
+            assert {:ok, _} = build.(%{held | issuer_key: %{"keys" => [entry | keys]}})
+          end
+
+        1 ->
+          assert {:error, {"identity", :credential_revoked}} = result
+
+        :unreachable ->
+          assert {:error, {"identity", :unreachable}} = result
+
+        :invalid ->
+          assert {:error, {"identity", _}} = result
       end
     end
   end
