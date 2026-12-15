@@ -50,7 +50,7 @@ defmodule AttestoClient.MixProject do
       # Discovery-metadata / JWKS fetching over HTTP (the family's HTTP client,
       # as in req_dpop).
       {:req, ">= 0.6.1 and < 1.0.0"},
-      {:mint, ">= 1.12.0 and < 2.0.0"},
+      {:mint, ">= 1.12.1 and < 2.0.0"},
 
       # Optional Plug integration for inbound resource-server verification.
       {:plug, ">= 1.20.6 and < 2.0.0", optional: true},
