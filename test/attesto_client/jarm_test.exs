@@ -2,7 +2,7 @@ defmodule AttestoClient.JARMTest do
   use ExUnit.Case, async: true
 
   alias AttestoClient.JARM
-  alias AttestoClient.Test.{JWT, Python}
+  alias AttestoClient.Test.{JWT, MixedJWKS, Python}
 
   @issuer "https://op.example.com"
   @client_id "attesto-fapi-dpop-client"
@@ -42,17 +42,20 @@ defmodule AttestoClient.JARMTest do
     )
   end
 
-  test "ignores unusable entries in a mixed verification JWKS" do
+  test "checks mixed configured verification keys" do
     key = as_key()
     good = public_jwk(key, %{})
     jwt = sign(key, success_claims())
-    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
-
+    unusable = MixedJWKS.unusable_keys(good)
     keys = unusable ++ [good]
     assert {:ok, _} = verify(jwt, %{"keys" => keys})
+    assert {:error, :invalid_signature} = verify(jwt, %{"keys" => unusable})
 
-    keys = unusable
-    assert {:error, :invalid_signature} = verify(jwt, %{"keys" => keys})
+    for entry <- MixedJWKS.malformed_maps(good) do
+      assert {:ok, _} = verify(jwt, %{"keys" => [entry | keys]})
+    end
+
+    assert {:error, :invalid_jwks} = verify(jwt, %{"keys" => [nil | keys]})
   end
 
   describe "verify/3 success" do

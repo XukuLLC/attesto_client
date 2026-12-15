@@ -2,6 +2,7 @@ defmodule AttestoClient.IDTokenTest do
   use ExUnit.Case, async: true
 
   alias AttestoClient.IDToken
+  alias AttestoClient.Test.MixedJWKS
 
   @issuer "https://op.example.com"
   @client_id "client-abc"
@@ -94,16 +95,28 @@ defmodule AttestoClient.IDTokenTest do
     jwt
   end
 
-  test "ignores unusable entries in a mixed verification JWKS" do
-    good = public_jwk(Keystore.signing_pem(), %{"alg" => "RS256"})
-    jwt = sign(base_claims())
-    unusable = AttestoClient.Test.MixedJWKS.unusable_keys(good)
+  for source <- [:configured, :fetched] do
+    @source source
+    test "checks mixed #{source} verification keys" do
+      good = public_jwk(Keystore.signing_pem(), %{"alg" => "RS256"})
+      jwt = sign(base_claims())
+      unusable = MixedJWKS.unusable_keys(good)
+      keys = unusable ++ [good]
+      opts = [issuer: @issuer, client_id: @client_id, now: @now]
 
-    keys = unusable ++ [good]
-    assert {:ok, _} = verify(jwt, jwks: %{"keys" => keys})
+      verify = fn keys ->
+        IDToken.verify(jwt, opts ++ MixedJWKS.options(@source, @issuer, keys))
+      end
 
-    keys = unusable
-    assert {:error, :invalid_signature} = verify(jwt, jwks: %{"keys" => keys})
+      assert {:ok, _} = verify.(keys)
+      assert {:error, :invalid_signature} = verify.(unusable)
+
+      for entry <- MixedJWKS.malformed_maps(good) do
+        assert {:ok, _} = verify.([entry | keys])
+      end
+
+      assert {:error, :invalid_jwks} = verify.([nil | keys])
+    end
   end
 
   describe "verify/2 success" do

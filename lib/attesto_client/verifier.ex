@@ -165,29 +165,14 @@ defmodule AttestoClient.Verifier do
 
   def decode_unsigned(_jwt), do: {:error, :invalid_token}
 
-  # The core JWT VC and request-object verifiers reject a set with malformed
-  # entries. Screen each entry before handing them the original usable JWKs.
-  @doc false
-  def usable_signature_jwks(%{"keys" => keys} = jwks) when is_list(keys),
-    do: %{jwks | "keys" => usable_signature_jwks(keys)}
-
-  def usable_signature_jwks(keys) when is_list(keys) do
-    Enum.filter(keys, fn key ->
-      JWS.verification_candidates([key], malformed_key: :skip) != []
-    end)
-  end
-
-  def usable_signature_jwks(key), do: key
-
   @spec normalize_jwks(jwks()) :: {:ok, [map()]} | {:error, :invalid_jwks}
   def normalize_jwks(%{"keys" => keys}) when is_list(keys), do: normalize_jwks(keys)
   def normalize_jwks(%{"keys" => _invalid}), do: {:error, :invalid_jwks}
 
   def normalize_jwks([_ | _] = keys) do
-    case Enum.filter(keys, &plain_nonempty_map?/1) do
-      [] -> {:error, :invalid_jwks}
-      maps -> {:ok, maps}
-    end
+    if Enum.all?(keys, &plain_nonempty_map?/1),
+      do: {:ok, keys},
+      else: {:error, :invalid_jwks}
   end
 
   def normalize_jwks([]), do: {:error, :invalid_jwks}

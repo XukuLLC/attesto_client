@@ -12,11 +12,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `vct`. After, it also matches `aka_vcts` when that claim is a non-empty list
   of strings that excludes `vct` (draft-ietf-oauth-sd-jwt-vc-28 §2.2.2.2).
 
-- Before, malformed entries could cause configured or fetched key sets to
-  fail verification even with a usable signing key. After, the client skips
-  unusable entries in its OIDC and OAuth verification key sets and in wallet
-  JWT VC issuer and registered verifier key sets (RFC 7517 §5).
-
 ### Changed
 
 - Requires `mint >= 1.12.1 and < 2.0.0` (was `>= 1.12.0`). Mint 1.12.0

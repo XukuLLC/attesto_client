@@ -27,7 +27,7 @@ defmodule AttestoClient.Wallet.PresentationRequest do
   """
 
   alias Attesto.{Claims, JWS, RequestObject, SigningAlg}
-  alias AttestoClient.{OAuthHTTP, Verifier}
+  alias AttestoClient.OAuthHTTP
   alias AttestoClient.Wallet.Presentation.{CertificateTrust, DCQL, Encryption, Formats}
 
   @wallet_algorithms ~w(ES256 ES384 ES512 PS256 EdDSA Ed25519)
@@ -207,9 +207,7 @@ defmodule AttestoClient.Wallet.PresentationRequest do
         |> Keyword.put(:enforce_fapi_alg_policy, enforce_fapi_policy?(opts))
         |> Keyword.put_new(:audience, "https://self-issued.me/v2")
 
-      keys = Verifier.usable_signature_jwks(trusted)
-
-      case RequestObject.verify_with_claims(jwt, keys, opts) do
+      case RequestObject.verify_with_claims(jwt, trusted, opts) do
         {:ok, _params, claims} -> {:ok, claims}
         error -> error
       end

@@ -9,6 +9,7 @@ defmodule AttestoClient.IssuerTest do
   alias AttestoClient.RefreshCoordinator
   alias AttestoClient.RefreshResult
   alias AttestoClient.ResourceServer
+  alias AttestoClient.Test.MixedJWKS
   alias AttestoClient.Token
   alias AttestoClient.TokenSet
 
@@ -164,19 +165,29 @@ defmodule AttestoClient.IssuerTest do
       assert length(requests(ctx.state)) == 4
     end
 
-    test "verifies an ID Token against fetched JWKS with unusable entries", ctx do
-      Agent.update(ctx.state, fn state ->
-        [good] = state.jwks["keys"]
-        keys = AttestoClient.Test.MixedJWKS.unusable_keys(good) ++ [good]
-        %{state | jwks: %{"keys" => keys}}
-      end)
+    test "checks mixed fetched keys for ID Tokens", ctx do
+      [good] = Agent.get(ctx.state, & &1.jwks["keys"])
+      keys = MixedJWKS.unusable_keys(good) ++ [good]
+      jwt = id_token(ctx.key)
 
-      assert {:ok, _} =
-               AttestoClient.IDToken.verify(id_token(ctx.key),
-                 issuer: {Issuer, ctx.issuer},
-                 client_id: @client_id,
-                 now: @now
-               )
+      set_keys = fn keys -> Agent.update(ctx.state, &%{&1 | jwks: %{"keys" => keys}}) end
+
+      verify = fn ->
+        IDToken.verify(jwt, issuer: {Issuer, ctx.issuer}, client_id: @client_id, now: @now)
+      end
+
+      set_keys.([nil | keys])
+      assert {:error, {:jwks_refresh_failed, :invalid_jwks}} = verify.()
+
+      set_keys.(keys)
+      assert :ok = Issuer.refresh(ctx.issuer)
+      assert {:ok, _} = verify.()
+
+      for entry <- MixedJWKS.malformed_maps(good) do
+        set_keys.([entry | keys])
+        assert :ok = Issuer.refresh(ctx.issuer)
+        assert {:ok, _} = verify.()
+      end
     end
 
     test "concurrent readers of an empty cache share one fetch", ctx do

@@ -2,7 +2,7 @@ defmodule AttestoClient.ResourceServerTest do
   use ExUnit.Case, async: true
 
   alias AttestoClient.ResourceServer
-  alias AttestoClient.Test.Python
+  alias AttestoClient.Test.{MixedJWKS, Python}
 
   @issuer "https://issuer.example"
   @audience "https://api.example"
@@ -58,14 +58,25 @@ defmodule AttestoClient.ResourceServerTest do
     assert requests(ctx.state) == ["/.well-known/openid-configuration", "/jwks"]
   end
 
-  test "verifies an access token against fetched JWKS with unusable entries", ctx do
-    Agent.update(ctx.state, fn state ->
-      [good] = state.jwks["keys"]
-      keys = AttestoClient.Test.MixedJWKS.unusable_keys(good) ++ [good]
-      %{state | jwks: %{"keys" => keys}}
-    end)
+  test "checks mixed fetched keys for access tokens", ctx do
+    [good] = Agent.get(ctx.state, & &1.jwks["keys"])
+    keys = MixedJWKS.unusable_keys(good) ++ [good]
+    token = access_token(ctx.key)
+    set_keys = fn keys -> Agent.update(ctx.state, &%{&1 | jwks: %{"keys" => keys}}) end
+    verify = fn -> ResourceServer.verify(ctx.server, token, now: @now) end
 
-    assert {:ok, _} = ResourceServer.verify(ctx.server, access_token(ctx.key), now: @now)
+    set_keys.([nil | keys])
+    assert {:error, {:jwks_refresh_failed, :invalid_jwks}} = verify.()
+
+    set_keys.(keys)
+    assert :ok = ResourceServer.refresh(ctx.server)
+    assert {:ok, _} = verify.()
+
+    for entry <- MixedJWKS.malformed_maps(good) do
+      set_keys.([entry | keys])
+      assert :ok = ResourceServer.refresh(ctx.server)
+      assert {:ok, _} = verify.()
+    end
   end
 
   test "warms explicitly and exposes readiness", ctx do

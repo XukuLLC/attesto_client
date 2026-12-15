@@ -494,10 +494,9 @@ defmodule AttestoClient.Issuer do
   defp fetch(config) do
     with {:ok, metadata, jwks_uri} <- resolve_jwks_uri(config),
          :ok <- validate_metadata(metadata, config),
-         {:ok, %{"keys" => raw_keys} = jwks} <-
-           Discovery.fetch_jwks(jwks_uri, discovery_opts(config)),
-         :ok <- check_key_bound(raw_keys, config.max_jwks_keys),
+         {:ok, jwks} <- Discovery.fetch_jwks(jwks_uri, discovery_opts(config)),
          {:ok, keys} <- Verifier.normalize_jwks(jwks),
+         :ok <- check_key_bound(keys, config.max_jwks_keys),
          :ok <- Verifier.validate_verification_keys(keys, config.accepted_algs) do
       {:ok, %{issuer: config.issuer, keys: keys, metadata: metadata, private: config.private}}
     end
