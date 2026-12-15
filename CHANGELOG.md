@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Behavior change
+
+- Before, the wallet matched DCQL `vct_values` only against the SD-JWT VC's
+  `vct`. After, it also matches `aka_vcts` when that claim is a non-empty list
+  of strings that excludes `vct` (draft-ietf-oauth-sd-jwt-vc-28 §2.2.2.2).
+
 ### Changed
 
 - Requires `mint >= 1.12.1 and < 2.0.0` (was `>= 1.12.0`). Mint 1.12.0

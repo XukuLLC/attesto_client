@@ -22,6 +22,20 @@ defmodule AttestoClient.Wallet.PresentationDCQLTest do
 
   defp query(credential), do: %{"credentials" => [credential]}
 
+  test "matches valid alternate types and ignores an invalid aka_vcts claim" do
+    q = query(put_in(credential()["meta"]["vct_values"], ["alternate"]))
+    alternate = put_in(held().claims["aka_vcts"], ["another", "alternate"])
+
+    assert {:ok, selected} = Presentation.select(q, [alternate])
+    assert :ok = DCQL.validate_selection(q, selected)
+
+    for aliases <- [nil, [], "alternate", ["alternate", 1], ["alternate", "identity"]] do
+      invalid = put_in(held().claims["aka_vcts"], aliases)
+      assert {:error, {:no_match, "identity"}} = Presentation.select(q, [invalid])
+      assert {:ok, _} = Presentation.select(query(credential()), [invalid])
+    end
+  end
+
   test "nested, wildcard and exact typed values are matched without ignoring unsupported paths" do
     q =
       credential()
