@@ -58,7 +58,7 @@ defmodule AttestoClient.WalletTest do
 
   # A full plug covering the token, nonce, and credential endpoints, issuing an
   # SD-JWT VC bound to whatever holder key the wallet's proof carries.
-  defp sd_jwt_vc_plug(issuer_pem, test_pid) do
+  defp sd_jwt_vc_plug(issuer_pem, test_pid, extra_claims \\ %{}) do
     fn conn ->
       case {conn.method, conn.request_path} do
         {"POST", "/token"} ->
@@ -95,9 +95,23 @@ defmodule AttestoClient.WalletTest do
               cnf: %{"jwk" => holder_jwk}
             )
 
+          credential = add_signed_claims(credential, issuer_pem, extra_claims)
           json(conn, 200, Attesto.CredentialResponse.build(credential))
       end
     end
+  end
+
+  defp add_signed_claims(credential, _issuer_pem, claims) when map_size(claims) == 0,
+    do: credential
+
+  # Re-sign the issuer JWT so the fixture can carry claims issuance rejects.
+  defp add_signed_claims(credential, issuer_pem, extra_claims) do
+    [jwt, disclosures] = String.split(credential, "~", parts: 2)
+    {:ok, claims} = Attesto.JWS.peek_json(jwt, :payload)
+    {:ok, header} = Attesto.JWS.peek_json(jwt, :protected)
+
+    Attesto.JWS.sign_compact(issuer_pem, header, Map.merge(claims, extra_claims)) <>
+      "~" <> disclosures
   end
 
   describe "request_credential/3 - pre-authorized_code flow, SD-JWT VC" do
@@ -135,6 +149,22 @@ defmodule AttestoClient.WalletTest do
       assert request["credential_configuration_id"] == @configuration_id
       assert [proof_jwt] = request["proofs"]["jwt"]
       assert is_binary(proof_jwt)
+    end
+
+    test "refuses an issuer-signed malformed aka_vcts claim" do
+      {issuer_pem, issuer_jwk} = issuer_keypair()
+      plug = sd_jwt_vc_plug(issuer_pem, self(), %{"aka_vcts" => [@configuration_id]})
+
+      assert {:error, :invalid_aka_vcts} =
+               Wallet.request_credential(offer(), holder_key(),
+                 token_endpoint: "#{@issuer}/token",
+                 nonce_endpoint: "#{@issuer}/nonce",
+                 credential_endpoint: "#{@issuer}/credential",
+                 client_id: @client_id,
+                 format: "dc+sd-jwt",
+                 trusted: issuer_jwk,
+                 req_options: [plug: plug]
+               )
     end
 
     test "checks mixed SD-JWT VC issuer keys" do

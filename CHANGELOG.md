@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [2.30.0] - 2026-12-16
 
 ### Behavior change
 
@@ -12,7 +12,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `vct`. After, it also matches `aka_vcts` when that claim is a non-empty list
   of strings that excludes `vct` (draft-ietf-oauth-sd-jwt-vc-28 §2.2.2.2).
 
+- Previously, wallet credential status checks accepted a signed JWT Status List
+  Token without `iat`. Now they reject it with `:invalid_status_list`
+  (draft-ietf-oauth-status-list-22 §5.1).
+- Previously, wallet SD-JWT VC verification could accept malformed issuer-signed
+  `aka_vcts`. Now it rejects such credentials with `:invalid_aka_vcts`
+  (draft-ietf-oauth-sd-jwt-vc-28 §2.2.2.2).
+
 ### Changed
+
+- Requires `attesto >= 2.40.0 and < 3.0.0` (was `>= 2.39.0`).
 
 - Requires `mint >= 1.12.1 and < 2.0.0` (was `>= 1.12.0`). Mint 1.12.0
   raised a `MatchError` on every HTTPS connection that used the default trust

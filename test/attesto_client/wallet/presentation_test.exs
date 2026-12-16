@@ -795,12 +795,14 @@ defmodule AttestoClient.Wallet.PresentationTest do
 
     req = request()
 
-    for state <- [0, 1, :unreachable, :invalid] do
+    for state <- [0, 1, :unreachable, :invalid, :missing_iat] do
       claims = %{
         "sub" => uri,
         "iat" => @now,
         "status_list" => Attesto.StatusList.build([if(state == 1, do: 1, else: 0)])
       }
+
+      claims = if state == :missing_iat, do: Map.delete(claims, "iat"), else: claims
 
       {_jws, jwt} =
         issuer
@@ -838,6 +840,9 @@ defmodule AttestoClient.Wallet.PresentationTest do
 
         :unreachable ->
           assert {:error, {"identity", :unreachable}} = result
+
+        :missing_iat ->
+          assert {:error, {"identity", :invalid_status_list}} = result
 
         :invalid ->
           assert {:error, {"identity", _}} = result
