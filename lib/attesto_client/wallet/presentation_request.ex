@@ -69,7 +69,27 @@ defmodule AttestoClient.Wallet.PresentationRequest do
          do: :ok
   end
 
-  @doc "Verify a compact request JWT. Pass :client_id to bind an outer authorization request."
+  @doc """
+  Verify a compact request JWT.
+
+  A request with an `x509_hash:` client identifier is authenticated by its
+  certificate chain; `trusted` is not used.
+
+  Any other client identifier names a pre-registered verifier, and the
+  signature proves that identity only when the keys are known to belong to it.
+  Supply that association in one of two ways:
+
+    * `trusted` holds one verifier's keys and `:client_id` is that verifier's
+      registered identifier.
+    * `trusted` is a function that receives the request's `client_id` and
+      returns `{:ok, jwks}` with the keys registered for exactly that verifier,
+      or `:error` when it is not registered
+      (`{:error, :unregistered_client_id}`). The identifier is not yet
+      authenticated when the function runs, so use it only as a lookup key.
+
+  With neither, the result is `{:error, :missing_expected_client_id}`: any
+  trusted verifier could otherwise present itself as another.
+  """
   def verify(jwt, trusted, opts \\ []) when is_binary(jwt) and is_list(opts) do
     with :ok <- algorithm_policy(opts),
          {:ok, claims} <- verified_claims(jwt, trusted, opts),
@@ -99,8 +119,11 @@ defmodule AttestoClient.Wallet.PresentationRequest do
 
   A `:client_id` passed by the caller is the expected verifier identity and must
   equal the deep link's `client_id`; a different outer value returns
-  `{:error, :invalid_client_id}` before any request URI is fetched. Without a
-  caller `:client_id`, the outer value is bound to the signed request.
+  `{:error, :invalid_client_id}` before any request URI is fetched. The outer
+  value must also equal the signed one, but it is written by whoever made the
+  link and does not identify the verifier. For a pre-registered verifier pass
+  `:client_id`, or pass `trusted` as a key lookup function, as described at
+  `verify/3`.
 
   A by-reference request is fetched from the link's `request_uri`.
   `:outbound` is refused with `{:error, :outbound_not_supported}`: the address
@@ -112,17 +135,17 @@ defmodule AttestoClient.Wallet.PresentationRequest do
          true <- byte_size(uri) <= 65_536,
          {:ok, params} <- outer_params(uri),
          {:ok, client_id} <- required_string(params, "client_id", :invalid_client_id),
-         :ok <- expected_outer_client_id(client_id, opts) do
-      verify_opts = Keyword.put(opts, :client_id, client_id)
-      resolve_outer(params, trusted, verify_opts)
+         :ok <- expected_outer_client_id(client_id, opts),
+         :ok <- identified_verifier(client_id, trusted, opts) do
+      resolve_outer(params, trusted, Keyword.put(opts, :outer_client_id, client_id))
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_request_object}
     end
   end
 
-  # The outer client_id is unauthenticated. It may supply the identity only
-  # when the caller has none from registration; it can never replace one.
+  # The outer client_id is unauthenticated. It never supplies the expected
+  # identity, and it can never replace one from registration.
   defp expected_outer_client_id(outer, opts) do
     case Keyword.get(opts, :client_id) do
       nil -> :ok
@@ -130,6 +153,26 @@ defmodule AttestoClient.Wallet.PresentationRequest do
       _expected -> {:error, :invalid_client_id}
     end
   end
+
+  # Whether something ties a pre-registered verifier's keys to its identifier.
+  # Checked before a request URI is fetched and again on the signed identifier.
+  defp identified_verifier("x509_hash:" <> _hash, _trusted, _opts), do: :ok
+  defp identified_verifier(_client_id, trusted, _opts) when is_function(trusted, 1), do: :ok
+
+  defp identified_verifier(_client_id, _trusted, opts) do
+    if is_binary(Keyword.get(opts, :client_id)),
+      do: :ok,
+      else: {:error, :missing_expected_client_id}
+  end
+
+  defp registered_keys(trusted, client_id) when is_function(trusted, 1) do
+    case trusted.(client_id) do
+      {:ok, keys} -> {:ok, keys}
+      _unregistered -> {:error, :unregistered_client_id}
+    end
+  end
+
+  defp registered_keys(trusted, _client_id), do: {:ok, trusted}
 
   defp outer_params(uri) do
     pairs = URI.query_decoder(URI.parse(uri).query || "") |> Enum.to_list()
@@ -185,7 +228,7 @@ defmodule AttestoClient.Wallet.PresentationRequest do
           {:error, :invalid_client_id}
 
         client_id when is_binary(client_id) ->
-          verify_registered(jwt, trusted, Keyword.put_new(opts, :client_id, client_id))
+          verify_registered(jwt, client_id, trusted, opts)
 
         _ ->
           {:error, :invalid_client_id}
@@ -193,14 +236,14 @@ defmodule AttestoClient.Wallet.PresentationRequest do
     end
   end
 
-  defp verify_registered(jwt, trusted, opts) do
-    client_id = Keyword.get(opts, :client_id)
-
-    if is_binary(client_id) and recognized_prefix?(client_id) do
-      {:error, :unsupported_client_id_prefix}
-    else
+  defp verify_registered(jwt, client_id, trusted, opts) do
+    with :ok <- supported_client_id(client_id),
+         :ok <- identified_verifier(client_id, trusted, opts),
+         :ok <- bind_outer(%{"client_id" => client_id}, opts),
+         {:ok, trusted} <- registered_keys(trusted, client_id) do
       opts =
         opts
+        |> Keyword.put(:client_id, client_id)
         |> Keyword.put(:profile, :oid4vp)
         |> Keyword.put(:accepted_typ, ["oauth-authz-req+jwt"])
         |> Keyword.put(:accepted_algs, accepted_algorithms(opts))
@@ -212,6 +255,12 @@ defmodule AttestoClient.Wallet.PresentationRequest do
         error -> error
       end
     end
+  end
+
+  defp supported_client_id(client_id) do
+    if recognized_prefix?(client_id),
+      do: {:error, :unsupported_client_id_prefix},
+      else: :ok
   end
 
   defp recognized_prefix?(id) do
@@ -332,10 +381,11 @@ defmodule AttestoClient.Wallet.PresentationRequest do
     do: Claims.audience_matches?(actual, expected, :array)
 
   defp bind_outer(claims, opts) do
-    case Keyword.get(opts, :client_id) do
-      nil -> :ok
-      expected -> if claims["client_id"] == expected, do: :ok, else: {:error, :invalid_client_id}
-    end
+    expected = Enum.reject([opts[:client_id], opts[:outer_client_id]], &is_nil/1)
+
+    if Enum.all?(expected, &(&1 == claims["client_id"])),
+      do: :ok,
+      else: {:error, :invalid_client_id}
   end
 
   defp wallet_nonce(claims, opts) do

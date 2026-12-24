@@ -40,10 +40,15 @@ defmodule AttestoClient.Wallet.VerifierFormatPolicyTest do
     jwt = sign_request(ctx.issuer, %{})
 
     assert {:error, :invalid_verifier_metadata} =
-             PresentationRequest.verify(jwt, ctx.issuer_public)
+             PresentationRequest.verify(jwt, ctx.issuer_public,
+               client_id: "https://verifier.example"
+             )
 
     assert {:ok, request} =
-             PresentationRequest.verify(jwt, ctx.issuer_public, verifier_metadata: metadata())
+             PresentationRequest.verify(jwt, ctx.issuer_public,
+               client_id: "https://verifier.example",
+               verifier_metadata: metadata()
+             )
 
     assert request.client_metadata["vp_formats_supported"] == metadata()["vp_formats_supported"]
   end
@@ -53,6 +58,7 @@ defmodule AttestoClient.Wallet.VerifierFormatPolicyTest do
 
     assert {:ok, request} =
              PresentationRequest.verify(sign_request(ctx.issuer, signed), ctx.issuer_public,
+               client_id: "https://verifier.example",
                verifier_metadata: metadata()
              )
 

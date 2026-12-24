@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.31.0] - 2026-12-24
+
+### Security
+
+- A wallet no longer accepts a pre-registered verifier's request without
+  knowing which verifier its trusted keys belong to. The verifier's identity
+  was read from the request itself, so any trusted verifier could present
+  itself as another and obtain a presentation addressed to that verifier.
+- Token, pushed authorization, revocation, introspection and JSON resource
+  responses are decoded with the same strict decoder as every other response.
+  Duplicate member names, more than 32 levels of nesting and compressed bodies
+  are refused.
+
+### Behavior change
+
+- Previously, `AttestoClient.Wallet.PresentationRequest.verify/3`, `fetch/3`
+  and `from_uri/3` took the expected verifier from the request or deep link
+  when `:client_id` was not given. Now they return
+  `{:error, :missing_expected_client_id}`. Pass `:client_id`, or pass the
+  trusted keys as a function from `client_id` to `{:ok, jwks}` or `:error`.
+  Requests with an `x509_hash:` client identifier are unaffected.
+- Previously, a successful token or JSON resource response with a duplicate
+  member name was accepted. Now it is `{:error, {:http_status, status}}`, as
+  for any other body that is not a valid JSON object.
+
+### Changed
+
+- Requires `attesto >= 2.42.0 and < 3.0.0` (was `>= 2.40.0`), which limits the
+  total size of response headers.
+- Requires optional `plug >= 1.21.0 and < 2.0.0` (was `>= 1.20.6`). Plug 1.21.0
+  fixes CVE-2026-155471, in which other local users could read uploaded files.
+
+### Added
+
+- `PresentationRequest` accepts a key lookup function in place of the trusted
+  keys, for wallets with more than one registered verifier.
+
+### Documentation
+
+- State when `AttestoClient.MCPAuthorization` refuses a callback without `iss`.
+  The docs implied that every callback's issuer was checked. They now describe
+  the two ways to prevent authorization server mix-up: a separate redirect URI
+  for each issuer, or `require_response_issuer: true`.
+
 ## [2.30.0] - 2026-12-16
 
 ### Behavior change

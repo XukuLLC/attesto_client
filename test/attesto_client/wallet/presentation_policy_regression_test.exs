@@ -90,8 +90,61 @@ defmodule AttestoClient.Wallet.PresentationPolicyRegressionTest do
     assert {:ok, %PresentationRequest{client_id: @client}} =
              PresentationRequest.from_uri(matching, context.public, options())
 
-    assert {:ok, %PresentationRequest{client_id: ^other}} =
+    assert {:error, :missing_expected_client_id} =
              PresentationRequest.from_uri(by_value, context.public, now: @now)
+
+    assert {:error, :missing_expected_client_id} =
+             PresentationRequest.from_uri(by_reference, context.public,
+               now: @now,
+               req_options: [plug: plug]
+             )
+  end
+
+  test "a registered verifier's keys must be tied to its client_id", context do
+    jwt = sign(context.key, claims())
+    now = [now: @now]
+
+    assert {:error, :missing_expected_client_id} =
+             PresentationRequest.verify(jwt, context.public, now)
+
+    assert {:ok, %PresentationRequest{client_id: @client}} =
+             PresentationRequest.verify(jwt, context.public, options())
+  end
+
+  test "a key lookup selects keys by the signed client_id", context do
+    other = "https://other-verifier.example"
+    other_public = JOSE.JWK.generate_key({:ec, "P-256"}) |> JOSE.JWK.to_public_map() |> elem(1)
+
+    lookup = fn
+      @client -> {:ok, context.public}
+      ^other -> {:ok, other_public}
+      _unregistered -> :error
+    end
+
+    signed_as = fn id -> sign(context.key, Map.put(claims(), "client_id", id)) end
+
+    assert {:ok, %PresentationRequest{client_id: @client}} =
+             PresentationRequest.verify(signed_as.(@client), lookup, now: @now)
+
+    # Signed by @client's key while claiming to be the other verifier.
+    assert {:error, _bad_signature} =
+             PresentationRequest.verify(signed_as.(other), lookup, now: @now)
+
+    assert {:error, :unregistered_client_id} =
+             PresentationRequest.verify(signed_as.("https://nobody.example"), lookup, now: @now)
+
+    link = fn outer, jwt ->
+      "openid4vp://?" <> URI.encode_query(%{"client_id" => outer, "request" => jwt})
+    end
+
+    assert {:ok, %PresentationRequest{client_id: @client}} =
+             PresentationRequest.from_uri(link.(@client, signed_as.(@client)), lookup, now: @now)
+
+    assert {:error, :invalid_client_id} =
+             PresentationRequest.from_uri(link.(other, signed_as.(@client)), lookup, now: @now)
+
+    assert {:error, :invalid_client_id} =
+             PresentationRequest.verify(signed_as.(@client), lookup, client_id: other, now: @now)
   end
 
   test "registered type is mandatory and caller accepted_typ/profile cannot weaken it", context do

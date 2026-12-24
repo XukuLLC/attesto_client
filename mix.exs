@@ -2,7 +2,7 @@ defmodule AttestoClient.MixProject do
   @moduledoc false
   use Mix.Project
 
-  @version "2.30.0"
+  @version "2.31.0"
   @url "https://github.com/XukuLLC/attesto_client"
   @maintainers ["Neil Berkman"]
 
@@ -53,7 +53,7 @@ defmodule AttestoClient.MixProject do
       {:mint, ">= 1.12.1 and < 2.0.0"},
 
       # Optional Plug integration for inbound resource-server verification.
-      {:plug, ">= 1.20.6 and < 2.0.0", optional: true},
+      {:plug, ">= 1.21.0 and < 2.0.0", optional: true},
       # Optional: ISO 18013-5 mdoc / mso_mdoc credential verification
       # (AttestoClient.Wallet with `format: "mso_mdoc"`), mirroring attesto's
       # own optional :cbor dependency. Consumers of AttestoClient.Wallet that
@@ -78,7 +78,7 @@ defmodule AttestoClient.MixProject do
          not Enum.any?(System.argv(), &(&1 in ["hex.build", "hex.publish"])) do
       {:attesto, path: "../attesto"}
     else
-      {:attesto, ">= 2.40.0 and < 3.0.0"}
+      {:attesto, ">= 2.42.0 and < 3.0.0"}
     end
   end
 

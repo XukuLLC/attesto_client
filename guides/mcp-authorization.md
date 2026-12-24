@@ -163,6 +163,15 @@ tokens = completed.tokens
 persist_token_set(tokens)
 ```
 
+A client that connects to servers it does not control must also prevent
+authorization server mix-up, in which a hostile server obtains a code issued by
+an honest one. A missing response issuer is refused only when the server's
+metadata advertises support, and a hostile server's will not. Use a different
+`redirect_uri` for each issuer and match the callback path to the stored
+context, or pass `require_response_issuer: true` to `start/4` to refuse
+authorization servers that do not support RFC 9207. See
+`AttestoClient.MCPAuthorization.start/4`.
+
 The stored transaction pins the issuer, metadata, client identity, resource,
 and requested scopes. The callback also checks that those pins match the
 supplied MCP context and registration before token HTTP. It validates an RFC

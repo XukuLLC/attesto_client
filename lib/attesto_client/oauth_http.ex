@@ -8,6 +8,7 @@ defmodule AttestoClient.OAuthHTTP do
   alias AttestoClient.Outbound
   alias AttestoClient.PinnedRequest
   alias AttestoClient.ProtocolParams
+  alias AttestoClient.StrictJSON
   alias AttestoClient.Wallet.CredentialJSON
 
   @max_response_bytes 2_000_000
@@ -450,7 +451,7 @@ defmodule AttestoClient.OAuthHTTP do
              retry: false,
              receive_timeout: timeout_ms,
              compressed: false,
-             raw: false,
+             raw: true,
              into: PinnedRequest.bounded_response_into(@max_response_bytes)
            ]}
       end
@@ -461,6 +462,7 @@ defmodule AttestoClient.OAuthHTTP do
       dpop_context(opts, "POST", endpoint, nil),
       builder,
       &classify_form(&1, response_mode),
+      decode: :json,
       attestation: ClientAuth.attestation?(opts),
       challenge_received: Keyword.get(opts, :attestation_challenge_received)
     )
@@ -497,7 +499,7 @@ defmodule AttestoClient.OAuthHTTP do
             retry: false,
             receive_timeout: timeout_ms,
             compressed: false,
-            raw: false,
+            raw: true,
             into: PinnedRequest.bounded_response_into(@max_response_bytes)
           ]
 
@@ -506,7 +508,7 @@ defmodule AttestoClient.OAuthHTTP do
 
     # The credential/resource request has no client_assertion, so the retry only
     # needs a fresh DPoP proof (minted per attempt below); the base is identical.
-    run_with_dpop(dpop_ctx, fn _retry?, _challenge -> builder.() end, classify)
+    run_with_dpop(dpop_ctx, fn _retry?, _challenge -> builder.() end, classify, decode: :json)
   end
 
   defp credential_request(target, endpoint, body_options, access_token, opts, timeout_ms) do
@@ -632,7 +634,8 @@ defmodule AttestoClient.OAuthHTTP do
       retry?: false,
       dpop_retry?: not is_nil(ctx),
       attestation_retry?: Keyword.get(options, :attestation, false),
-      challenge_received: Keyword.get(options, :challenge_received)
+      challenge_received: Keyword.get(options, :challenge_received),
+      decode: Keyword.get(options, :decode)
     }
 
     auth_attempt(ctx, builder, classify, state)
@@ -645,10 +648,41 @@ defmodule AttestoClient.OAuthHTTP do
       state = Map.put(state, :delivery, {context, Deadline.written(context)})
 
       case send_request(base, headers) do
-        {:ok, resp} -> handle_auth_response(resp, ctx, builder, classify, state)
-        {:error, :response_too_large} = error -> error
-        {:error, reason} -> transport_error(reason)
+        {:ok, resp} ->
+          resp |> decode_body(state.decode) |> handle_auth_response(ctx, builder, classify, state)
+
+        {:error, :response_too_large} = error ->
+          error
+
+        {:error, reason} ->
+          transport_error(reason)
       end
+    end
+  end
+
+  # Bodies arrive undecoded and are parsed with the strict decoder, so a
+  # duplicate member or excessive nesting is refused here as in every other
+  # response. A body that is not a JSON object stays a binary, which the
+  # classifiers report by its HTTP status.
+  defp decode_body(%Req.Response{body: body} = response, :json) when is_binary(body) do
+    with true <- json_response?(response),
+         {:ok, decoded} <- StrictJSON.decode_object(body) do
+      %{response | body: decoded}
+    else
+      _not_json -> response
+    end
+  end
+
+  defp decode_body(response, _decode), do: response
+
+  defp json_response?(response) do
+    case Req.Response.get_header(response, "content-type") do
+      [type] ->
+        media_type = type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+        media_type == "application/json" or String.ends_with?(media_type, "+json")
+
+      _missing_or_repeated ->
+        false
     end
   end
 

@@ -10,7 +10,7 @@ that assurance comes from your wallet provider and key-attestation issuer.
 For the encrypted examples, use these dependencies:
 
 ```elixir
-{:attesto, ">= 2.30.0 and < 3.0.0"},
+{:attesto, ">= 2.42.0 and < 3.0.0"},
 {:attesto_client, "~> 2.25"}
 ```
 
@@ -39,7 +39,8 @@ completed issuance flow. Never treat unverified JWT claims as a held credential.
 
 Verify the incoming presentation request before displaying the verifier or
 requested claims. For a pre-registered verifier, pass its trusted verification
-key material:
+key material and its registered `client_id`. Without `client_id` the request is
+refused with `:missing_expected_client_id`:
 
 ```elixir
 {:ok, request} =
@@ -61,6 +62,22 @@ key material:
 ```
 
 `select/2` proposes a selection; it does not obtain consent or send anything.
+A wallet with several registered verifiers does not know which one sent a link
+until it is read. Pass a lookup function in place of the keys, returning the
+keys registered for exactly the identifier it receives:
+
+```elixir
+AttestoClient.Wallet.PresentationRequest.from_uri(
+  incoming_uri,
+  fn client_id -> fetch_registered_verifier_jwks(client_id) end,
+  audience: wallet_identifier
+)
+```
+
+The function returns `{:ok, jwks}`, or `:error` for an unregistered verifier.
+Do not return the keys of any other verifier: the signature is what proves the
+identity shown to the user.
+
 For this pre-registered request, `verifier_client_id` and `wallet_identifier`
 are the expected client identifier and audience established by your registration, not
 values copied from an unverified request. HAIP uses the certificate-based
@@ -334,7 +351,7 @@ credentials include the verified `issuer_certificate_chain` and
 `authority_key_identifiers`; failed signature or holder-binding checks never
 produce a held credential. Add `certificate_trust:` for further issuer policy.
 Certificate-identified SD-JWT credentials may omit `iss`. This package
-requires Attesto `>= 2.30.0 and < 3.0.0`. A present issuer must equal the offer's
+requires Attesto `>= 2.42.0 and < 3.0.0`. A present issuer must equal the offer's
 Credential Issuer Identifier. Use `certificate_trust:` to bind certificate
 subjects to the issuer identities allowed by your ecosystem policy.
 
@@ -402,7 +419,7 @@ and [VP testing instructions](https://openid.net/certification/conformance-testi
 
 When developing both libraries in sibling source checkouts, use
 `ATTESTO_PATH=1 mix test` to exercise the coordinated core. AttestoClient
-requires Attesto `>= 2.30.0 and < 3.0.0`, including for unencrypted wallet
+requires Attesto `>= 2.42.0 and < 3.0.0`, including for unencrypted wallet
 operations, so installations use the shared JWS, DPoP, URI, outbound-address,
 X.509, and strict CBOR implementations.
 
