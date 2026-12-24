@@ -38,6 +38,41 @@ defmodule AttestoClient.OAuthHTTPTest do
     assert form["client_secret"] == "s:e c"
   end
 
+  test "token and resource responses are decoded strictly" do
+    nested = String.duplicate(~s({"a":), 40) <> "1" <> String.duplicate("}", 40)
+    base = [client_id: "client", client_auth: :none]
+
+    respond = fn status, type, body ->
+      base ++
+        [
+          req_options: [
+            plug: fn conn ->
+              conn
+              |> Plug.Conn.put_resp_content_type(type)
+              |> Plug.Conn.send_resp(status, body)
+            end
+          ]
+        ]
+    end
+
+    post = &OAuthHTTP.post_form(@endpoint, %{"grant_type" => "refresh_token"}, &1)
+    json = &OAuthHTTP.post_json(@endpoint, %{}, "token", &1)
+
+    for call <- [post, json] do
+      for body <- [~s({"access_token":"a","access_token":"b"}), nested, "[]", "{"] do
+        assert {:error, {:http_status, 200}} = call.(respond.(200, "application/json", body))
+      end
+
+      assert {:error, {:http_status, 200}} = call.(respond.(200, "text/html", "{}"))
+
+      assert {:ok, %{"ok" => 1}} =
+               call.(respond.(200, "application/vnd.x+json; charset=utf-8", ~s({"ok":1})))
+
+      assert {:error, {:oauth_error, 400, %{"error" => "invalid_grant"}}} =
+               call.(respond.(400, "application/json", ~s({"error":"invalid_grant"})))
+    end
+  end
+
   test "form-encodes client_secret_basic credentials before base64" do
     assert {:ok, _response} = call({:client_secret_basic, "s:e c"}, self())
     assert_receive {:request, ["Basic " <> encoded], form}

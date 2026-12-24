@@ -171,6 +171,26 @@ defmodule AttestoClient.MCPAuthorization do
   forwarded to `AttestoClient.AuthorizationCode.start/2`; notably the host
   supplies `:redirect_uri`, `:browser_binding`, transaction lifetime, storage,
   and transport configuration.
+
+  ## Authorization server mix-up
+
+  The MCP server chooses the authorization server, so a client that connects to
+  more than one server needs a defence against mix-up (RFC 9700 §4.4): a
+  hostile authorization server can send the browser on to an honest one and
+  then receive the honest server's code. The MCP specification compares a
+  returned `iss` with the recorded issuer and refuses a missing one only when
+  the server's metadata advertises support. A hostile server does not advertise
+  it, and an honest server that never sends `iss` leaves nothing to compare.
+
+  Close that gap in one of two ways:
+
+    * Use a different `:redirect_uri` for each issuer, and pass `callback/5`
+      only the context whose redirect URI received the response. This works
+      with every authorization server.
+    * Pass `require_response_issuer: true`. Authorization servers that do not
+      advertise `iss` are then refused with
+      `{:error, :response_issuer_not_supported}`. The MCP specification
+      recommends `iss` but does not yet require it, so this is not the default.
   """
   @spec start(t(), Registration.t(), AuthorizationCode.transaction_target(), keyword()) ::
           {:ok, map()} | {:error, term()}
@@ -189,8 +209,10 @@ defmodule AttestoClient.MCPAuthorization do
   @doc """
   Complete MCP authorization and require a supported access-token type.
 
-  Callback validation, including exact authorization-response issuer checking
-  before code redemption, is performed by `AuthorizationCode.callback/3`.
+  Callback validation is performed by `AuthorizationCode.callback/3` before the
+  code is redeemed. A returned `iss` must equal the recorded issuer exactly. A
+  missing `iss` is refused only when the server's metadata advertises support or
+  `start/4` was given `require_response_issuer: true`; see `start/4`.
   """
   @spec callback(
           t(),

@@ -238,6 +238,7 @@ defmodule AttestoClient.Error do
     missing_dpop_key
     missing_end_session_endpoint
     missing_exp
+    missing_expected_client_id
     missing_format
     missing_holder_binding
     missing_holder_key
@@ -318,6 +319,7 @@ defmodule AttestoClient.Error do
     unexpected_http_status
     unexpected_typ
     unix_socket
+    unregistered_client_id
     unsafe_transport_options
     unsupported_alg
     unsupported_client_id_prefix

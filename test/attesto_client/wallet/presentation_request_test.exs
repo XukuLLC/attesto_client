@@ -27,6 +27,7 @@ defmodule AttestoClient.Wallet.PresentationRequestTest do
   defp verify_opts(overrides \\ []) do
     Keyword.merge(
       [
+        client_id: @verifier_client_id,
         issuer: @verifier_client_id,
         audience: @wallet_audience,
         verifier_metadata: %{"vp_formats_supported" => %{"dc+sd-jwt" => %{}}}
