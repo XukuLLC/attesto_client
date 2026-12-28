@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.31.1] - 2026-12-28
+
+### Security
+
+- Requires `mint >= 1.12.2 and < 2.0.0` (was `>= 1.12.1`), and the lock moves
+  to 1.12.2. Mint 1.12.1 and earlier spent CPU on every HTTP/1 body fragment
+  and HTTP/2 response when a server sent an unbounded `content-length` value
+  (EEF-CVE-2026-155482). The client's requests go to authorization servers and
+  metadata URLs it may not control.
+
 ## [2.31.0] - 2026-12-24
 
 ### Security

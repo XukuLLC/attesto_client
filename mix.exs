@@ -2,7 +2,7 @@ defmodule AttestoClient.MixProject do
   @moduledoc false
   use Mix.Project
 
-  @version "2.31.0"
+  @version "2.31.1"
   @url "https://github.com/XukuLLC/attesto_client"
   @maintainers ["Neil Berkman"]
 
@@ -50,7 +50,7 @@ defmodule AttestoClient.MixProject do
       # Discovery-metadata / JWKS fetching over HTTP (the family's HTTP client,
       # as in req_dpop).
       {:req, ">= 0.6.1 and < 1.0.0"},
-      {:mint, ">= 1.12.1 and < 2.0.0"},
+      {:mint, ">= 1.12.2 and < 2.0.0"},
 
       # Optional Plug integration for inbound resource-server verification.
       {:plug, ">= 1.21.0 and < 2.0.0", optional: true},
