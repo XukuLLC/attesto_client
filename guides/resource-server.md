@@ -1,10 +1,10 @@
 # Remote issuer resource server
 
 `AttestoClient.ResourceServer` verifies RFC 9068 JWT access tokens issued by a
-remote OAuth authorization server. It is the lightweight inbound-verification
-layer for an application that does not run the issuer itself: it depends on the
-existing client-side discovery, JWKS, and JOSE machinery and does not bring in
-Phoenix, Ecto, token issuance, or authorization-server endpoints.
+remote OAuth authorization server. It is the inbound-verification layer for an
+application that does not run the issuer itself: it uses this package's
+discovery, JWKS, and JOSE code and does not bring in Phoenix, Ecto, token
+issuance, or authorization-server endpoints.
 
 The verifier authenticates tokens and can require scopes. Your application
 still decides what a subject may do, maps claims to local identities, owns
@@ -12,8 +12,7 @@ revocation/introspection policy, and chooses session retention.
 
 ## Supervision
 
-Start one process per trusted issuer. The accepted algorithm list is explicit;
-do not derive it from discovery or a token header.
+Start one process per trusted issuer:
 
 ```elixir
 children = [
@@ -41,11 +40,16 @@ The issuer must be HTTPS. By default the OpenID Connect discovery document is
 used; set `well_known: :oauth_authorization_server` for RFC 8414 metadata. A
 trusted, already-validated metadata map or JWKS URI can be supplied with
 `:metadata` or `:jwks_uri`, but the JWKS request remains HTTPS-only.
-`accepted_algs` is mandatory and must be chosen from the algorithms the
-deployment permits; it is never derived from discovery or a token header.
-RFC 9864 `Ed25519` and `Ed448` may be selected explicitly and are accepted only
-with their matching OKP curve; legacy `EdDSA` remains available for either
-curve. Ed448 requires a working JOSE Curve448 backend.
+
+`accepted_algs` is mandatory. Choose it from the algorithms the deployment
+permits; it is never derived from discovery or a token header. RFC 9864
+`Ed25519` and `Ed448` may be selected explicitly and are accepted only with
+their matching OKP curve; legacy `EdDSA` is accepted with either curve. Ed448
+requires a working JOSE Curve448 backend.
+
+The process is an `AttestoClient.Issuer` cache, so
+`issuer: {AttestoClient.Issuer, MyApp.RemoteIssuer}` also serves ID Token
+verification for the same issuer.
 
 `warm/1` completes metadata and JWKS retrieval and refuses a key set that has
 no usable key for the configured algorithms. `ready?/1` reports whether a
@@ -53,7 +57,7 @@ successfully validated key snapshot remains within its permitted lifetime.
 Verification also warms lazily, which is useful outside an application
 supervision tree, but production readiness should call `warm/1` explicitly.
 
-## Pure verification API
+## Verify a token
 
 ```elixir
 {:ok, claims} =
@@ -171,7 +175,7 @@ token carrying `cnf["x5t#S256"]` requires and validates that evidence.
 Bound tokens never degrade to bearer tokens: missing, malformed, cross-scheme,
 or mismatched confirmation evidence is rejected.
 
-## Result compatibility
+## Results and errors
 
 `verify/3` returns `{:ok, claims}` or a typed `{:error, reason}` and does not
 raise for an untrusted token. Signature, issuer, audience, time, confirmation,

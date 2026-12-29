@@ -1,9 +1,9 @@
 # MCP authorization
 
 `AttestoClient.MCPAuthorization` coordinates the OAuth authorization policy in
-MCP 2025-11-25 and 2026-07-28. It deliberately does not implement MCP JSON-RPC
-or HTTP session handling. Your MCP client owns that transport and calls this
-module when a request receives an authorization challenge.
+MCP 2025-11-25 and 2026-07-28. It does not implement MCP JSON-RPC or HTTP
+session handling. Your MCP client owns that transport and calls this module
+when a request receives an authorization challenge.
 
 The coordinator provides:
 
@@ -39,7 +39,8 @@ store = {AttestoClient.AuthorizationTransaction.Store.ETS, MyApp.MCPTransactions
 
 The included processes are node-local. Use a shared transaction store and
 distributed refresh serialization when callbacks and refreshes may run on
-different nodes.
+different nodes; see
+[Running on more than one node](authorization-code.md#running-on-more-than-one-node).
 
 ## 1. Discover from the challenge
 
@@ -163,7 +164,23 @@ tokens = completed.tokens
 persist_token_set(tokens)
 ```
 
-A client that connects to servers it does not control must also prevent
+The stored transaction pins the issuer, metadata, client identity, resource,
+and requested scopes. The callback checks that those pins match the supplied
+MCP context and registration before token HTTP. It validates an RFC 9207
+response issuer when advertised, repeats the resource at the token endpoint,
+and retains the requested scope when the response omits it.
+
+### Bearer or DPoP
+
+Bearer tokens are accepted unless protected-resource metadata requires DPoP.
+When `dpop_bound_access_tokens_required` is true, supply the same `:dpop`
+private key to `start/4`, `callback/5`, refresh, and resource requests. The
+authorization-server and resource algorithm lists are checked before the
+browser flow when either publishes `dpop_signing_alg_values_supported`.
+
+### Authorization-server mix-up
+
+A client that connects to servers it does not control must prevent
 authorization server mix-up, in which a hostile server obtains a code issued by
 an honest one. A missing response issuer is refused only when the server's
 metadata advertises support, and a hostile server's will not. Use a different
@@ -172,19 +189,7 @@ context, or pass `require_response_issuer: true` to `start/4` to refuse
 authorization servers that do not support RFC 9207. See
 `AttestoClient.MCPAuthorization.start/4`.
 
-The stored transaction pins the issuer, metadata, client identity, resource,
-and requested scopes. The callback also checks that those pins match the
-supplied MCP context and registration before token HTTP. It validates an RFC
-9207 response issuer when
-advertised, repeats the resource at the token endpoint, retains requested
-scope when the response omits it. Bearer tokens are accepted unless protected-
-resource metadata requires DPoP. When `dpop_bound_access_tokens_required` is
-true, supply the same `:dpop` private key to `start/4`, `callback/5`, refresh,
-and resource requests. The authorization-server and resource algorithm lists
-are checked before the browser flow when either publishes
-`dpop_signing_alg_values_supported`.
-
-## 4. Present, step up, and refresh
+## 4. Present a token
 
 Before an MCP request, build the header from the same authorization context and
 token set:
@@ -195,8 +200,8 @@ token set:
 ```
 
 This refuses a token set bound to another issuer or resource and always emits
-the registered `Bearer` spelling. It deliberately refuses DPoP-bound tokens,
-because those require a fresh proof for each request. Use the multi-header API
+the registered `Bearer` spelling. It refuses DPoP-bound tokens, because those
+require a fresh proof for each request. Use the multi-header API
 for either token type:
 
 ```elixir
@@ -215,13 +220,10 @@ request_opts = if tokens.dpop_jkt, do: [dpop: dpop_key], else: []
 For Bearer, `headers` contains only `Authorization`. For DPoP it contains
 `Authorization: DPoP ...` and a fresh `DPoP` proof with `ath`. On a
 `use_dpop_nonce` response, validate the server nonce and call the function
-again with `dpop_nonce: nonce`; never reuse a proof. RFC 9964 ML-DSA DPoP
-requires `post_quantum: true`. When a peer publishes
-`dpop_signing_alg_values_supported`, that list must include the selected
-ML-DSA algorithm. Generic signed response verification and HAIP/FAPI profiles
-remain classical.
-Passing `:dpop` with a Bearer token is rejected instead of silently ignoring
-the key.
+again with `dpop_nonce: nonce`; never reuse a proof. Passing `:dpop` with a
+Bearer token is rejected; the key is not silently ignored. RFC 9964 ML-DSA
+proofs require `post_quantum: true`; see
+[Post-quantum deployment](algorithms.md#post-quantum-deployment).
 
 `authorization_headers/5` also binds the outbound request URL to the
 discovered protected resource. A resource identifier with a path permits that
@@ -229,8 +231,11 @@ exact path (and an optional query); an origin identifier permits paths only on
 that exact origin. A different origin or protected-resource path is refused
 before either a Bearer token or DPoP proof is returned.
 
-When the resource returns a Bearer or DPoP `insufficient_scope` challenge, union its
-scope with every scope previously requested and run authorization again:
+## 5. Step up on insufficient scope
+
+When the resource returns a Bearer or DPoP `insufficient_scope` challenge,
+`step_up/2` unions its scope with every scope previously requested. Run
+authorization again with the returned context:
 
 ```elixir
 {:ok, authorization} =
@@ -242,6 +247,8 @@ scope with every scope previously requested and run authorization again:
 
 The default limit is two step-up attempts. A challenge without both
 `error="insufficient_scope"` and a valid non-empty scope is not retried.
+
+## 6. Refresh
 
 Refresh uses plain OAuth mode, repeats the protected resource, and verifies
 the token set and registration bindings before sending anything:

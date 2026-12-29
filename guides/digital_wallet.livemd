@@ -1,4 +1,4 @@
-# 🪪 A digital identity wallet, end to end, in Elixir
+# A digital identity wallet, end to end
 
 ```elixir
 Mix.install([
@@ -11,28 +11,27 @@ Mix.install([
 
 ## What we're building
 
-Three parties, one credential — the shape of the EU Digital Identity Wallet:
+Three parties and one credential, as in the EU Digital Identity Wallet:
 
 ```mermaid
 sequenceDiagram
-  participant I as 🏛️ Issuer
-  participant W as 🪪 Wallet
-  participant V as 🔎 Verifier
+  participant I as Issuer
+  participant W as Wallet
+  participant V as Verifier
   I->>W: Issue a Person ID credential (SD-JWT VC), bound to the wallet's key
-  V->>W: "Prove only what I ask" — fresh nonce + DCQL query
-  W->>V: Present just those claims + a holder signature over the nonce
+  V->>W: Request specific claims: fresh nonce + DCQL query
+  W->>V: Present only those claims + a holder signature over the nonce
   V->>V: Check issuer signature · holder binding · nonce · disclosed claims
 ```
 
 The issuer signs a credential once, bound to the wallet's key. The verifier asks
-for *specific* claims. The wallet reveals only those — everything else never
-leaves the device. That's **selective disclosure**.
+for specific claims. The wallet reveals only those, and the rest never leave
+the device. This is selective disclosure.
 
 Everything below runs locally on [`attesto`](https://hex.pm/packages/attesto)
-(issuer/verifier core) and [`attesto_client`](https://hex.pm/packages/attesto_client)
-(the wallet) — no HTTP servers or mock transports. The encrypted example
-requires Attesto `>= 2.42.0 and < 3.0.0` and AttestoClient 2.31 or later. See the
-[Credential wallet guide](credential-wallet.md) to connect this local exercise
+(issuer and verifier) and [`attesto_client`](https://hex.pm/packages/attesto_client)
+(the wallet), with no HTTP servers or mock transports. The
+[Credential wallet guide](credential-wallet.md) connects this local exercise
 to real issuance, authorization, trust and consent flows.
 
 ## Keys
@@ -43,7 +42,7 @@ issuer_jwk = JOSE.JWK.generate_key({:ec, "P-256"})
 issuer_pem = issuer_jwk |> JOSE.JWK.to_pem() |> elem(1)
 {_kty, issuer_public} = JOSE.JWK.to_public_map(issuer_jwk)
 
-# The wallet's holder key — never leaves the wallet. The credential is bound to it,
+# The wallet's holder key never leaves the wallet. The credential is bound to it,
 # and the wallet signs each presentation with it.
 holder_jwk = JOSE.JWK.generate_key({:ec, "P-256"})
 {_kty, holder_public} = JOSE.JWK.to_public_map(holder_jwk)
@@ -51,7 +50,7 @@ holder_jwk = JOSE.JWK.generate_key({:ec, "P-256"})
 :keys_ready
 ```
 
-## 1. 🏛️ The issuer mints a credential
+## 1. The issuer issues a credential
 
 A Person Identification Data (PID) credential, bound to the wallet's key:
 
@@ -73,11 +72,11 @@ credential =
 Kino.Text.new(credential)
 ```
 
-That string is a **SD-JWT VC**: an issuer-signed JWT, then one `~`-separated
-_disclosure_ per claim. Each disclosure can be revealed or withheld
-independently — the signature covers all of them either way.
+That string is an SD-JWT VC: an issuer-signed JWT, then one `~`-separated
+disclosure per claim. Each disclosure can be revealed or withheld
+independently. The signature covers all of them either way.
 
-## 2. 🪪 The wallet receives and holds it
+## 2. The wallet receives and holds it
 
 On receipt, the wallet verifies the issuer signature before trusting anything:
 
@@ -97,9 +96,8 @@ received.claims
 |> Kino.DataTable.new(name: "In the wallet")
 ```
 
-In a real flow the wallet would pick this up from an
-`openid-credential-offer://` link — the kind you'd scan to onboard a credential.
-Here's that QR:
+In a real flow the wallet receives this through an
+`openid-credential-offer://` link, usually scanned as a QR code:
 
 ```elixir
 offer =
@@ -120,13 +118,14 @@ offer =
 |> Kino.HTML.new()
 ```
 
-## 3. 🔎 The verifier asks — you choose what it may see
+## 3. The verifier asks, and you choose what it may see
 
-Tick the claims the verifier is allowed to learn, then hit **Present**. Watch
-what reaches the verifier — and what stays locked in the wallet.
+Tick the claims the verifier is allowed to learn, then press **Present to
+verifier**. The output shows what reached the verifier and what stayed in the
+wallet.
 
-Try presenting only `age_over_21`: a bar confirms you're old enough and learns
-**neither your name nor your birthdate**.
+Try presenting only `age_over_21`: the verifier confirms the age threshold and
+learns neither the name nor the birthdate.
 
 ```elixir
 request = %AttestoClient.Wallet.PresentationRequest{
@@ -147,7 +146,7 @@ pid_fields = ~w(given_name family_name birthdate nationality age_over_18 age_ove
 form =
   Kino.Control.form(
     for(f <- pid_fields, do: {String.to_atom(f), Kino.Input.checkbox(f, default: f == "age_over_21")}),
-    submit: "🪪 Present to verifier"
+    submit: "Present to verifier"
   )
 
 frame = Kino.Frame.new()
@@ -201,7 +200,7 @@ Kino.listen(form, fn %{data: data} ->
         |> Enum.join("\n")
 
       Kino.Markdown.new("""
-      ### ✅ Presentation accepted
+      ### Presentation accepted
       Issuer signature valid · bound to the holder's key · nonce matched.
 
       **What the verifier learned**
@@ -210,7 +209,7 @@ Kino.listen(form, fn %{data: data} ->
       |---|---|
       #{seen_rows}
 
-      **🔒 Never left the wallet:** #{if hidden == [], do: "_(nothing — all disclosed)_", else: Enum.map_join(hidden, ", ", &"`#{&1}`")}
+      **Never left the wallet:** #{if hidden == [], do: "_(nothing; all disclosed)_", else: Enum.map_join(hidden, ", ", &"`#{&1}`")}
       """)
     end
 
@@ -220,7 +219,7 @@ end)
 Kino.Layout.grid([form, frame], boxed: true, gap: 16)
 ```
 
-## 4. 🔐 Encrypt the presentation for its recipient
+## 4. Encrypt the presentation for its recipient
 
 Selective disclosure limits what the verifier receives. Encryption protects
 the response on its way there. In `direct_post.jwt`, both the credential and
@@ -304,30 +303,20 @@ The holder signature and nonce checks are still necessary after decryption.
 Encryption authenticates the ciphertext to its recipient; it does not replace
 credential issuer trust or the user's disclosure decision.
 
-## What just happened
+## Summary
 
-* The **issuer** signed the credential once, binding it to the wallet's key.
-* The **verifier** sent a fresh nonce and a DCQL query naming only the claims it needed.
-* The **wallet** returned a presentation with *only* those disclosures, plus a
-  Key Binding JWT proving possession of the bound key — signed over the nonce,
-  so a captured presentation can't be reused elsewhere.
-* The **verifier** checked the issuer signature, the holder binding, and the
+* The issuer signed the credential once, binding it to the wallet's key.
+* The verifier sent a fresh nonce and a DCQL query naming only the claims it needed.
+* The wallet returned a presentation with only those disclosures, plus a
+  Key Binding JWT proving possession of the bound key. The JWT is signed over
+  the nonce, so a captured presentation cannot be reused elsewhere.
+* The verifier checked the issuer signature, the holder binding, and the
   nonce, and saw nothing beyond what it asked for.
 * The encrypted example delivered the presentation and state as one JWE and
   verified the disclosed contents after decryption.
 
-That privacy model — prove a fact without handing over the document — is the
-whole point of the EU Digital Identity Wallet, and here it's a few dozen lines
-of Elixir.
-
-The same libraries also do ISO **mdoc** (mobile driving licence), DPoP
-sender-constrained issuance, batch issuance, key/wallet attestation, and the
-encrypted credential exchanges and bounded deferred polling. The full OID4VCI
-issuer + OID4VP verifier HTTP surface is available via
-[`attesto_phoenix`](https://hex.pm/packages/attesto_phoenix).
-
-Continue with the [Credential wallet guide](credential-wallet.md) for real
-offers, OAuth/PAR callbacks, HAIP certificates and attestation providers. The
-wallet role is certified separately from the issuer/verifier and OIDC RP
-roles: OpenID4VCI 1.0 + HAIP 1.0 Wallet and OpenID4VP 1.0 + HAIP 1.0 Wallet
-(`Attesto Client 2.7.0` / `Attesto 2.3.1`, certified `2026-10-08`).
+The [Credential wallet guide](credential-wallet.md) continues with real
+offers, OAuth/PAR callbacks, ISO mdoc, DPoP-bound and batch issuance,
+encrypted credential exchanges, deferred polling, HAIP certificates and
+attestation providers. The OID4VCI issuer and OID4VP verifier HTTP endpoints
+are in [`attesto_phoenix`](https://hex.pm/packages/attesto_phoenix).
