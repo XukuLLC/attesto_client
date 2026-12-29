@@ -121,10 +121,11 @@ defmodule AttestoClient.MixProject do
       extras: [
         "README.md",
         "guides/authorization-code.md",
-        "guides/mcp-authorization.md",
         "guides/resource-server.md",
+        "guides/mcp-authorization.md",
         "guides/credential-wallet.md",
         "guides/digital_wallet.livemd",
+        "guides/algorithms.md",
         "CHANGELOG.md",
         "CONTRIBUTING.md",
         "LICENSE"

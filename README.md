@@ -9,262 +9,277 @@
 
 <a href="https://openid.net/certification/certified-openid-relying-parties-profiles/"><img src="https://openid.net/wordpress-content/uploads/2016/04/oid-l-certification-mark-l-rgb-150dpi-90mm.png" alt="OpenID Certified" width="180" align="right"></a>
 
-AttestoClient is
-[OpenID Certified](https://openid.net/certification/certified-openid-relying-parties-profiles/)
-as a Relying Party library to the **Basic**, **Config**, and **Dynamic** RP
-profiles (`Attesto 1.0`, certified `2026-07-07`), and as an
-[**OpenID4VCI 1.0 + HAIP 1.0 Wallet**](https://openid.net/certification/certified-oid4vci-haip-final/)
-and [**OpenID4VP 1.0 + HAIP 1.0 Wallet**](https://openid.net/certification/certified-oid4vp-haip-final/)
-(`Attesto Client 2.7.0` / `Attesto 2.3.1`, certified `2026-10-08`), run against
-the OpenID Foundation's conformance suite.
+AttestoClient is the client side of OAuth 2.0 and OpenID Connect for Elixir.
+It runs the Authorization Code flow with PKCE, refreshes and revokes tokens,
+verifies the tokens and signed responses a client receives, and builds the
+signed artifacts a client sends. The same package covers three neighbouring
+roles: an MCP client authorizing against a protected resource, a resource
+server verifying access tokens from a remote issuer, and an OpenID4VCI /
+OpenID4VP wallet holder.
 
-Run a secure OpenID Connect Authorization Code + PKCE exchange, refresh and
-revoke tokens, build RP-Initiated Logout requests, and build or verify the OAuth
-and OpenID Connect wire artifacts an Elixir client needs: `private_key_jwt`,
-signed authorization request objects (JAR), strict ID Token verification, JARM,
-ID-JAG/EMA assertions, signed introspection and UserInfo, and discovery/JWKS.
-It also coordinates MCP authorization discovery, registration, scope
-escalation, authorization-server migration, and Bearer or DPoP token use without
-coupling those policies to an MCP transport implementation.
+## What it is and is not
 
-Use it when you are writing a relying party or OAuth client that needs secure
-protocol mechanics without delegating application policy:
+AttestoClient is the counterpart to [`attesto`](https://hex.pm/packages/attesto).
+`attesto` verifies client artifacts and issues server artifacts with the
+authorization server's keystore. AttestoClient builds artifacts signed with
+the client's own key and verifies the server artifacts a client receives.
 
-- Authenticate to token, PAR, or introspection endpoints with
-  `private_key_jwt`.
-- Send signed authorization requests for JAR/FAPI deployments.
-- Verify ID Tokens, signed authorization responses returned through JARM, signed
-  introspection responses, and signed UserInfo responses.
-- Build ID-JAG/EMA identity assertions for the JWT-bearer grant.
-- Generate S256 PKCE verifier/challenge pairs.
-- Fetch authorization-server metadata and JWKS with issuer validation.
-- Authorize an MCP client from a protected-resource challenge, with
-  issuer-bound registration, RFC 8707 resource binding, bounded scope step-up,
-  and safe authorization-server migration.
-- Verify RFC 9068 JWT access tokens from a remote issuer with coordinated JWKS
-  rotation, bounded caching and stale-key use, DPoP/mTLS binding, and Plug
-  integration.
-- Correlate state/nonce/PKCE and an opaque browser-session binding in an atomic,
-  expiring transaction store.
-- Single-flight concurrent refresh-token rotation with bounded deadlines.
-- Revoke tokens and create RP-Initiated Logout requests.
-- Run the OID4VCI/OID4VP **wallet-holder** flow: receive a credential offer,
-  request and verify credentials, and build presentations (EU wallet / HAIP).
+It does not make authorization decisions or own application sessions. The
+host application:
 
-`AttestoClient` is the client-side counterpart to
-[`attesto`](https://hex.pm/packages/attesto). `attesto` verifies client artifacts
-and issues server artifacts with the authorization server's keystore;
-`AttestoClient` builds artifacts signed with the client's own key and verifies
-the server artifacts a client receives.
+- decides whether a verified identity may use the application, and creates
+  and ends its own sessions;
+- persists token sets, compare-and-swapping each rotation result;
+- supplies a shared transaction store and refresh serialization when it runs
+  on more than one node. The included ETS store keeps only short-lived
+  protocol correlation data on one node, and the refresh coordinator keeps no
+  token set after a refresh completes.
 
-The Attesto family also includes:
+It is not an MCP SDK: `AttestoClient.MCPAuthorization` coordinates
+authorization and leaves JSON-RPC and HTTP session handling to the MCP client.
+It is not a general DPoP request plugin: `AttestoClient.DPoP` generates RFC
+9449 proofs for this package's own token, credential and MCP resource
+requests, and [`req_dpop`](https://hex.pm/packages/req_dpop) binds arbitrary
+outgoing Req requests.
 
-- [`attesto`](https://hex.pm/packages/attesto) — the transport-neutral OAuth,
+The rest of the Attesto family:
+
+- [`attesto`](https://hex.pm/packages/attesto): the transport-neutral OAuth,
   OIDC, FAPI, DPoP, and mTLS engine beneath this package.
-- [`attesto_phoenix`](https://hex.pm/packages/attesto_phoenix) — the
-  batteries-included Phoenix/Ecto authorization server built on `attesto`.
-- [`attesto_mcp`](https://hex.pm/packages/attesto_mcp) — the reusable OAuth
+- [`attesto_phoenix`](https://hex.pm/packages/attesto_phoenix): a
+  Phoenix/Ecto authorization server built on `attesto`.
+- [`attesto_mcp`](https://hex.pm/packages/attesto_mcp): the OAuth
   resource-server boundary for custom MCP integrations.
-- [`attesto_mcp_server`](https://hex.pm/packages/attesto_mcp_server) — the
-  batteries-included authenticated Model Context Protocol server.
+- [`attesto_mcp_server`](https://hex.pm/packages/attesto_mcp_server): an
+  authenticated Model Context Protocol server.
 
-It does **not** make authorization decisions or own application sessions. Its
-included ETS store retains only short-lived protocol correlation data, and its
-refresh coordinator retains no token set after a flight completes. The host
-chooses its durable/distributed store, atomically persists rotation results,
-maps verified identities to authorization, and applies session-retention
-policy. `AttestoClient.DPoP` generates the RFC 9449 proofs for its own token
-and credential requests; [`req_dpop`](https://hex.pm/packages/req_dpop) remains
-the tool for DPoP-binding arbitrary outgoing requests.
-
-## Post-quantum deployment
-
-RFC 9964 ML-DSA is available for generic and MCP DPoP proof generation only
-with an explicit `post_quantum: true` option. MCP authorization also checks
-matching authorization-server and protected-resource metadata when those peers
-publish algorithm lists. Generic ID Token, JARM, UserInfo, and signed-
-introspection verification remains on the package's classical algorithm
-policy; FAPI and HAIP remain classical. Prefer a patched OTP 29 runtime with
-RFC 10024 hybrid TLS. Where the issuer advertises and the client registration
-permits it, FAPI OIDC operators can set `id_token_alg: "PS256"` explicitly as
-an interim classical hardening step. The automatic FAPI selection remains
-ES256-first for existing interoperability. Outside FAPI, generic OIDC callers
-can select `id_token_alg: "ES384"` when the issuer advertises it and the client
-registration permits it. DPoP is a separate algorithm choice: use ES384 with a
-new P-384 key or PS256 with an RSA-3072 key only when the authorization and
-resource servers accept it, or use RFC 9964 ML-DSA with the explicit
-post-quantum opt-in where the protocol profile and peer metadata permit it.
-ES384 and PS256 are classical migration options, not post-quantum protection.
-Wallet response encryption remains on its standardized ECDH-ES/P-256 path;
-this package does not introduce a private ML-KEM JWE encoding. See the core
-[post-quantum deployment guide](https://github.com/XukuLLC/attesto/blob/main/guides/post_quantum.md).
-
-## What it provides
-
-- `AttestoClient.ClientAssertion` — `private_key_jwt` client authentication
-  assertions (RFC 7523 / OpenID Connect Core §9).
-- `AttestoClient.RequestObject` — signed authorization request objects (JAR,
-  RFC 9101 / FAPI 2.0 Message Signing §5.3.1).
-- `AttestoClient.JARM` — verify signed authorization responses (JARM, FAPI 2.0
-  Message Signing §5.4) with unique-key selection and key-aware FAPI policy.
-- `AttestoClient.IDToken` — verify OpenID Connect ID Tokens, including nonce,
-  `max_age`, and key-aware `at_hash`, `c_hash`, and `s_hash` for RSA, EC,
-  Ed25519, and Ed448 signatures.
-- `AttestoClient.IdentityAssertion` — build Identity Assertion JWT
-  Authorization Grant assertions (ID-JAG / EMA).
-- `AttestoClient.PKCE` — generate S256 PKCE verifier/challenge pairs.
-- `AttestoClient.SignedIntrospection` — verify RFC 9701 signed token
-  introspection responses.
-- `AttestoClient.UserInfo` — verify signed OpenID Connect UserInfo responses
-  and bind them to a verified ID Token subject when supplied.
-- `AttestoClient.Discovery` — fetch and read authorization-server metadata and
-  JWKS (RFC 8414 / OpenID Connect Discovery 1.0), and find the authorization
-  server for a protected resource from its RFC 9728 metadata.
-- `AttestoClient.WWWAuthenticate` — read `WWW-Authenticate` challenges,
-  including RFC 9728 `resource_metadata` pointers.
-- `AttestoClient.MCPAuthorization` — discover and validate an MCP protected
-  resource and authorization server, select or create an issuer-bound client
-  registration, run code + S256 PKCE and refresh, honor an RFC 9728
-  `dpop_bound_access_tokens_required` policy, build Bearer or DPoP request
-  headers, and apply bounded insufficient-scope retries.
-- `AttestoClient.DynamicClientRegistration` — send and validate a minimal RFC
-  7591 registration request. Protocol-specific policy decides whether to use
-  it and which metadata to register.
-- `AttestoClient.Issuer` — a supervised cache of one issuer's discovery
-  metadata and JWKS, refreshed on a schedule and on an unknown `kid`; pass
-  `issuer: {AttestoClient.Issuer, name}` to verify ID Tokens against it.
-- `AttestoClient.ResourceServer` — verify remote-issuer RFC 9068 JWT access
-  tokens, coordinate JWKS refresh, and enforce exact OAuth scopes.
-- `AttestoClient.ResourceServer.Plug` — authenticate Bearer, DPoP, and mTLS
-  requests, fail closed on missing sender-constraint evidence, and assign
-  verified claims.
-- `AttestoClient.AuthorizationCode` — OAuth or OIDC Authorization Code flow
-  with S256 PKCE, PAR, DPoP, RFC 8707 resource indicators, issuer and
-  browser-session binding, and one-time state; OIDC additionally verifies nonce
-  and the ID Token. `start/2` with `:return` hands the transaction to the
-  application instead of a store, and `exchange/2` is the code-for-token
-  request on its own.
-- `AttestoClient.AuthorizationTransaction.Store.ETS` — bounded, expiring,
-  single-node transaction store with atomic consumption.
-- `AttestoClient.RefreshCoordinator` and `AttestoClient.Token` — deadline-bound,
-  single-flight refresh rotation, client credentials and RFC 7009 revocation.
-- `AttestoClient.Error.project/1` — fixed error codes and optional HTTP statuses
-  for logging or rendering without provider text.
-- `AttestoClient.Logout` — RP-Initiated Logout request construction.
-
-### Wallet-holder (OID4VCI / OID4VP)
-
-The client-side of the EU-wallet stack — the holder role that receives and
-presents verifiable credentials, mirroring `attesto`'s issuer/verifier core.
-
-- `AttestoClient.Wallet` — the OID4VCI issuance flow end to end: exchange a
-  credential offer's pre-authorized code, prove the holder key, request the
-  credential, and verify each returned SD-JWT VC, `jwt_vc_json`, or mdoc. Supports
-  batch issuance, bounded deferred polling, encrypted credential requests and
-  responses, and the OID4VCI §11 Notification Endpoint. Authorization-code
-  issuance uses `AttestoClient.AuthorizationCode` in plain OAuth mode.
-- `AttestoClient.DPoP` — RFC 9449 DPoP proofs, sender-constraining the token and
-  credential requests (with a `use_dpop_nonce` retry).
-- `AttestoClient.WalletAttestation` / `AttestoClient.KeyAttestation` — OAuth
-  attestation-based client authentication (Client Attestation + PoP) and OID4VCI
-  key attestation, the HAIP-recommended wallet credentials.
-- `AttestoClient.Wallet.Proof` / `AttestoClient.Wallet.CredentialOffer` — the
-  holder key proof and credential-offer parsing.
-- `AttestoClient.Wallet.Presentation` / `AttestoClient.Wallet.PresentationRequest`
-  — OID4VP: verify a signed Authorization Request, match DCQL queries, and
-  build a `direct_post` or encrypted `direct_post.jwt` response (SD-JWT VC with
-  a holder Key Binding JWT, or an ISO 18013-5 mdoc DeviceResponse). HAIP request
-  verification uses explicit certificate trust anchors. The application owns
-  consent and chooses the credentials and claims to disclose.
-
-Start with the [Credential wallet guide](guides/credential-wallet.md), which
-progresses from a local selective-disclosure presentation to issuance, OAuth
-authorization, encryption, deferred polling and HAIP integration. The
-[interactive wallet Livebook](guides/digital_wallet.livemd) runs a local
-SD-JWT VC example and an encrypted presentation without an HTTP server.
-
-The RP certification above covers the listed OpenID Connect profiles (`Attesto 1.0`, certified `2026-07-07`).
-Wallet-role [**OpenID4VCI 1.0 + HAIP 1.0**](https://openid.net/certification/certified-oid4vci-haip-final/)
-and [**OpenID4VP 1.0 + HAIP 1.0**](https://openid.net/certification/certified-oid4vp-haip-final/)
-certification was completed under `Attesto Client 2.7.0` (`Attesto 2.3.1`) on `2026-10-08`, covering SD-JWT VC and ISO mdoc for wallet-initiated, issuer-initiated, and pre-authorized code issuance flows and `direct_post.jwt` presentations.
-
-## Example
+## Installation
 
 ```elixir
-key = JOSE.JWK.generate_key({:ec, "P-256"})
+def deps do
+  [
+    {:attesto_client, "~> 2.31"}
+  ]
+end
+```
 
+Two dependencies are optional. Add them only for the features that use them:
+
+```elixir
+{:plug, "~> 1.21"},  # AttestoClient.ResourceServer.Plug
+{:cbor, "~> 1.0"}    # mso_mdoc credentials in AttestoClient.Wallet
+```
+
+AttestoClient requires Elixir 1.18 or later. See
+[Requirements](#requirements) for the Attesto and JOSE ranges.
+
+## Sign a user in
+
+Start the transaction store under the application's supervisor:
+
+```elixir
+children = [
+  {AttestoClient.AuthorizationTransaction.Store.ETS, name: MyApp.OIDCTransactions}
+]
+```
+
+Begin the flow and redirect the browser to `request.url`. `browser_binding`
+is a random value the application keeps in its own secure, HttpOnly session:
+
+```elixir
+store = {AttestoClient.AuthorizationTransaction.Store.ETS, MyApp.OIDCTransactions}
+
+{:ok, request} =
+  AttestoClient.AuthorizationCode.start(store,
+    issuer: "https://accounts.example.com",
+    client_id: "my-client",
+    redirect_uri: "https://app.example.com/oidc/callback",
+    browser_binding: browser_binding,
+    scopes: ["openid", "profile", "email"]
+  )
+```
+
+At the redirect URI, pass the raw query string and the same binding:
+
+```elixir
+{:ok, %{tokens: tokens, id_token_claims: claims}} =
+  AttestoClient.AuthorizationCode.callback(store, conn.query_string,
+    browser_binding: browser_binding,
+    client_auth: {:client_secret_basic, client_secret}
+  )
+```
+
+`start/2` fetches and validates the issuer's discovery metadata and creates
+state, a nonce and an S256 PKCE pair. `callback/3` consumes the state once,
+exchanges the code, and verifies the ID Token's signature, issuer, audience,
+nonce and times. `claims` are verified protocol facts; deciding that this
+subject may use the application is the next step, and it belongs to the
+application.
+
+The [Authorization Code guide](guides/authorization-code.md) continues from
+here: refresh, revocation, logout, clustering, PAR, DPoP, plain OAuth, and the
+FAPI and HAIP profiles.
+
+## Capabilities
+
+### Authorization Code flow and token lifecycle
+
+- `AttestoClient.AuthorizationCode`: OAuth or OIDC Authorization Code flow
+  with S256 PKCE, one-time state, browser-session binding, issuer checks,
+  Pushed Authorization Requests (RFC 9126), DPoP (RFC 9449) and resource
+  indicators (RFC 8707).
+- `AttestoClient.AuthorizationTransaction.Store`: the behaviour for the
+  transaction store, with `AttestoClient.AuthorizationTransaction.Store.ETS`
+  as a bounded, expiring, single-node implementation.
+- `AttestoClient.Token` and `AttestoClient.RefreshCoordinator`: single-flight
+  refresh rotation, the client-credentials grant, and RFC 7009 revocation,
+  each within a deadline.
+- `AttestoClient.Logout`: RP-Initiated Logout request URLs.
+
+Guide: [Authorization Code + PKCE](guides/authorization-code.md).
+
+### Verifying an issuer's tokens and signed responses
+
+- `AttestoClient.IDToken`: ID Token verification, including nonce, `max_age`,
+  and `at_hash`, `c_hash` and `s_hash`.
+- `AttestoClient.UserInfo`: signed UserInfo responses, bound to a verified ID
+  Token subject when one is supplied.
+- `AttestoClient.JARM`: signed authorization responses (FAPI 2.0 Message
+  Signing §5.4).
+- `AttestoClient.SignedIntrospection`: RFC 9701 signed introspection
+  responses.
+- `AttestoClient.Issuer`: a supervised cache of one issuer's discovery
+  metadata and JWKS, refreshed on a schedule and on an unknown `kid`. Pass
+  `issuer: {AttestoClient.Issuer, name}` wherever an `:issuer` string is
+  accepted.
+- `AttestoClient.Discovery`: authorization-server metadata and JWKS (RFC 8414,
+  OpenID Connect Discovery 1.0) with issuer validation, and the authorization
+  server for a protected resource from its RFC 9728 metadata.
+- `AttestoClient.WWWAuthenticate`: `WWW-Authenticate` challenges, including
+  the RFC 9728 `resource_metadata` pointer.
+
+### Client authentication and signed requests
+
+- `AttestoClient.ClientAssertion`: `private_key_jwt` assertions (RFC 7523,
+  OpenID Connect Core §9).
+- `AttestoClient.RequestObject`: signed authorization request objects (JAR,
+  RFC 9101).
+- `AttestoClient.IdentityAssertion`: Identity Assertion JWT Authorization
+  Grant assertions (ID-JAG) for the JWT-bearer grant.
+- `AttestoClient.DPoP`: RFC 9449 proofs.
+- `AttestoClient.PKCE`: S256 verifier and challenge pairs.
+- `AttestoClient.DynamicClientRegistration`: a minimal RFC 7591 registration
+  request and response validation.
+
+The flow modules call these for you. Use them directly when the application
+sends its own token, PAR or introspection request:
+
+```elixir
 {:ok, assertion} =
-  AttestoClient.ClientAssertion.build(key,
+  AttestoClient.ClientAssertion.build(client_private_jwk,
     client_id: "my-client",
     audience: "https://op.example.com"
   )
 
-# Submit it at the token / PAR / introspection endpoint:
-#   client_assertion_type = AttestoClient.ClientAssertion.assertion_type()
-#   client_assertion      = assertion
+# client_assertion_type = AttestoClient.ClientAssertion.assertion_type()
+# client_assertion      = assertion
 ```
 
-For a full authorization flow, store setup, callback handling, refresh,
-revocation, and logout, see the
-[Authorization Code guide](guides/authorization-code.md).
+### MCP client authorization
 
-For MCP protected-resource discovery, registration choices, migration,
-scope escalation, and token presentation, see the
-[MCP authorization guide](guides/mcp-authorization.md).
+`AttestoClient.MCPAuthorization` takes an MCP client from a protected
+resource's 401 challenge to an authorized request: RFC 9728 and RFC 8414
+discovery, an issuer-bound client registration (pre-registered, Client ID
+Metadata Document, or opt-in dynamic registration), code + PKCE with RFC 8707
+resource binding, Bearer or DPoP presentation, bounded `insufficient_scope`
+step-up, refresh, and authorization-server migration.
 
-For inbound JWT access-token verification backed by a remote issuer, including
-key rotation, stale-key behavior, scope checks, and Plug wiring, see the
-[Remote issuer resource-server guide](guides/resource-server.md).
+Guide: [MCP authorization](guides/mcp-authorization.md).
 
-## Assurance
+### Protecting an API with a remote issuer's tokens
 
-Build-side artifacts carry **cross-language parity tests** where practical: they
-are checked against an independent, non-Elixir reference implementation (e.g.
-PyJWT or Node's native crypto implementation), so correctness does not rest only
-on this library and `attesto` agreeing with each other. This includes exact and
-legacy Ed25519/Ed448 signatures plus the curve-dependent OIDC hash construction.
-The mirror modules also carry in-family interop tests against the corresponding
-attesto server-side issuer or verifier. External-reference tests skip cleanly
-when their toolchain is absent, so they never block a plain `mix test`.
+`AttestoClient.ResourceServer` verifies RFC 9068 JWT access tokens from an
+issuer the application does not run, with coordinated JWKS rotation, bounded
+stale-key use during an issuer outage, and exact scope checks.
+`AttestoClient.ResourceServer.Plug` authenticates Bearer, DPoP and mTLS
+requests and assigns the verified claims.
 
-For release confidence, run them explicitly against a Python with the reference
-libraries installed (the system Python is usually PEP-668 externally managed, so
-use a venv):
+Guide: [Remote issuer resource server](guides/resource-server.md).
 
-```sh
-python3 -m venv .venv
-.venv/bin/pip install "pyjwt[crypto]"
-ATTESTO_CLIENT_PYTHON=.venv/bin/python ATTESTO_PATH=1 mix test
-```
+### Credential wallet (OpenID4VCI and OpenID4VP)
 
-When `ATTESTO_CLIENT_PYTHON` is unset the harness falls back to `python3` on the
-`PATH`.
+`AttestoClient.Wallet` is the holder role: it receives a credential offer,
+proves the holder key, requests and verifies SD-JWT VC, `jwt_vc_json` and ISO
+18013-5 mdoc credentials, and builds presentations that disclose only the
+requested claims. `AttestoClient.Wallet.Presentation` and
+`AttestoClient.Wallet.PresentationRequest` verify a signed OpenID4VP request,
+match its DCQL query, and build a `direct_post` or encrypted `direct_post.jwt`
+response. `AttestoClient.Wallet.CredentialOffer` parses and fetches offers, and
+`AttestoClient.Wallet.Proof` builds the holder key proof on its own.
+`AttestoClient.WalletAttestation` and `AttestoClient.KeyAttestation`
+build the attestation-based client authentication and key attestations that
+HAIP uses. The application owns consent, key storage, credential storage and
+trust policy.
 
-## Status
+Guide: [Credential wallet](guides/credential-wallet.md). The
+[wallet Livebook](guides/digital_wallet.livemd) runs issuance, selective
+disclosure and an encrypted presentation locally, with no HTTP server.
 
-A stable `2.x` release: the public API follows [semantic versioning](https://semver.org/) —
-minor and patch releases are backward-compatible, and breaking changes wait for
-a new major version. Pin to `~> 2.31`.
+### Cross-cutting
+
+- `AttestoClient.Error.project/1` reduces any error from this package to a
+  fixed code and an optional HTTP status, with no provider text, for logging
+  or rendering.
+- `AttestoClient.Outbound` documents the `:outbound` option. By default every
+  issuer and endpoint must be an `https` URL that resolves only to public
+  addresses, and redirects are not followed. The option names the two
+  exceptions: private CIDR blocks, and loopback `http` for development.
+- [Signing algorithms and post-quantum deployment](guides/algorithms.md)
+  covers which algorithm each option selects, the FAPI and HAIP limits, and
+  where RFC 9964 ML-DSA is available.
+
+## Certification
+
+AttestoClient is OpenID Certified, run against the OpenID Foundation's
+conformance suite, in three roles:
+
+| Role | Profiles | Certified version | Date |
+| --- | --- | --- | --- |
+| [Relying Party](https://openid.net/certification/certified-openid-relying-parties-profiles/) | Basic, Config, Dynamic | Attesto 1.0 | 2026-07-07 |
+| [OpenID4VCI 1.0 + HAIP 1.0 Wallet](https://openid.net/certification/certified-oid4vci-haip-final/) | SD-JWT VC and ISO mdoc; wallet-initiated, issuer-initiated and pre-authorized code issuance | Attesto Client 2.7.0 / Attesto 2.3.1 | 2026-10-08 |
+| [OpenID4VP 1.0 + HAIP 1.0 Wallet](https://openid.net/certification/certified-oid4vp-haip-final/) | SD-JWT VC and ISO mdoc; `direct_post.jwt` presentations | Attesto Client 2.7.0 / Attesto 2.3.1 | 2026-10-08 |
+
+A certification covers the listed version and profiles. The wallet
+certifications are separate from the RP certification and from `attesto`'s
+issuer and verifier certifications.
+
+## Testing and assurance
+
+Artifacts this package builds are checked, where practical, against an
+independent non-Elixir implementation (PyJWT or Node's native crypto), so
+correctness does not rest only on this library and `attesto` agreeing with
+each other. That covers exact and legacy Ed25519/Ed448 signatures and the
+curve-dependent OIDC hash construction. Modules that mirror an `attesto`
+issuer or verifier also have interop tests against it. The external-reference
+tests skip when their toolchain is absent; [CONTRIBUTING](CONTRIBUTING.md)
+shows how to run them.
 
 ## Requirements
 
-AttestoClient requires Elixir 1.18 or later, Attesto `>= 2.42.0 and < 3.0.0`,
-and JOSE 1.11.13 or later within the JOSE 1.x line.
-The JOSE range keeps the patched
-security floor while allowing native OTP SHA-3 and Ed448 improvements in later
-compatible releases. Both this package and `attesto` use Elixir's built-in
-`JSON` module, so lowering only this package's declared floor would not create a
-working older-Elixir installation.
+- Elixir 1.18 or later. Both this package and `attesto` use Elixir's built-in
+  `JSON` module, so neither works on an earlier Elixir.
+- Attesto `>= 2.42.0 and < 3.0.0`. Attesto supplies the shared JWS verifier,
+  DPoP proof builder, URI and outbound-address policies, X.509 path validator,
+  and strict CBOR decoder.
+- JOSE 1.11.13 or later within the 1.x line.
+- Ed448 verification and the OIDC hash claims for Ed448 keys need a JOSE
+  Curve448 and SHAKE256 backend: native OTP crypto support in a later JOSE
+  1.x release, an installed backend, or JOSE's fallback. Operations fail
+  closed when the capability is unavailable.
 
-The Attesto floor supplies the shared JWS verifier, DPoP proof builder, URI
-and outbound-address policies, X.509 path validator, and strict CBOR decoder.
-`AttestoClient.Wallet.Presentation.CertificateTrust` retains its public
-functions as delegates to `Attesto.X509`. Wallet CBOR decoding refuses repeated
-map keys, including nested maps, COSE protected headers, and embedded mdoc
-items (RFC 9052 §3; RFC 8949 §5.6), with the existing byte limits and core's
-default nesting limit of 32.
+## Versioning
 
-Ed448 verification and OIDC hash claims additionally require JOSE to have a
-working Curve448 and SHAKE256 backend. That may come from supported native OTP
-crypto in a later JOSE 1.x release, an installed backend, or JOSE's cryptographic
-fallback. Operations fail closed when the required capability is unavailable.
+The public API follows [semantic versioning](https://semver.org/). Minor and
+patch releases in the `2.x` line are backward-compatible, and breaking changes
+wait for a new major version. Pin to `~> 2.31`. The
+[CHANGELOG](CHANGELOG.md) records each release.
